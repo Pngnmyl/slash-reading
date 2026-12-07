@@ -6,6 +6,7 @@
 <meta name="theme-color" content="#1B6E8C">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-192.png">
+<script src="https://accounts.google.com/gsi/client" async defer></script>
 <style>
 :root{--bg:#EEF1F0;--ink:#17252E;--mute:#5B6B73;--line:#B9C4C8;--card:#fff;--acc:#1B6E8C;--cut:#C73A2F;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
 @media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#13191C;--ink:#E6EEF0;--mute:#93A4AB;--line:#34454C;--card:#1B2327;--acc:#6CC0DC;--cut:#FF6B5E;color-scheme:dark}}
@@ -79,6 +80,10 @@ a.w{color:inherit;text-decoration:underline dotted var(--acc);-webkit-touch-call
 #im-p{overflow-x:auto}#im-p table{border-collapse:collapse;font-size:12px}#im-p td{border:1px solid var(--line);padding:3px 6px;white-space:nowrap}#im-p .hd td{font-weight:600;background:var(--card)}
 .act{display:flex;gap:8px;margin-top:12px}.act button,#im-open{min-height:44px;padding:0 14px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);font:inherit;cursor:pointer}
 #im-open{width:100%;margin-top:6px}
+.sheet input[type=text],.sheet input[type=url]{display:block;width:100%;min-height:40px;margin:4px 0;padding:0 10px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);font:inherit}
+#gs button{min-height:40px;margin:4px 6px 4px 0;padding:0 12px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);font:inherit;font-size:14px;cursor:pointer}
+#gs button[hidden]{display:none}
+#gs-m{margin:4px 0 0;color:var(--cut);font-size:13px}
 </style></head><body>
 <h1>スラッシュリーディング・ツリー</h1>
 <div id="top"><div class="tb"><label>並び順<select id="so"><option value="read">最後に読んだ順</option><option value="date">取り込み日付順（新しい順）</option><option value="name">名前順</option><option value="manual">手動順</option></select></label><button id="srt" hidden>手動で並び替え</button></div>
@@ -101,6 +106,13 @@ a.w{color:inherit;text-decoration:underline dotted var(--acc);-webkit-touch-call
 <section id="im" hidden><div class="sheet">
 <h2>取り込み設定</h2>
 <p class="hint">スプレッドシートの範囲をコピーして貼り付けるか、CSV / TSV ファイルを選んでください。</p>
+<fieldset id="gs"><legend>Googleスプレッドシートから読み込む</legend>
+<button id="gs-login">Googleでログイン</button><span id="gs-st">未ログイン</span>
+<input type="url" id="gs-u" placeholder="スプレッドシートのURL（https://docs.google.com/spreadsheets/d/…）">
+<button id="gs-tabs">シートを選ぶ</button><button id="gs-re" hidden></button>
+<label id="gs-tl" hidden>シート<select id="gs-sel"></select></label>
+<button id="gs-go" hidden>このシートを読み込む</button>
+<p id="gs-m" role="status"></p></fieldset>
 <label id="im-nl">リーディングリストの名前<input type="text" id="im-n" placeholder="例：英文リーディング 第1章"></label>
 <textarea id="im-t" rows="5" placeholder="ここに貼り付け"></textarea>
 <input type="file" id="im-f" accept=".csv,.tsv,.txt">
@@ -226,15 +238,15 @@ function plan(){
  const N=RAW.slice(h?1:0).map(r=>({t:(r[en]||'').trim().replace(/\s+/g,' '),id:id>=0?(r[id]||'').trim():'',x:disp.map(j=>r[j]||'')})).filter(r=>r.t);
  let a=0,b=0,k=0;
  N.forEach(r=>{const key=ky(r,c1),o=old.get(key);r.o=o;if(!o)a++;else if(o.t!==r.t)b++;else k++;old.delete(key)});
- PL={N,cfg:{en,id,disp,head:disp.map(j=>h?(RAW[0][j]||'').trim():'列'+colN(j))}};
+ PL={N,cfg:{src:SRC,en,id,disp,head:disp.map(j=>h?(RAW[0][j]||'').trim():'列'+colN(j))}};
  $('#im-s').textContent=`${N.length}文を読み込みます（新規${a}・変更${b}（状態を破棄）・削除${old.size}・維持${k}）`;$('#im-ok').hidden=false;
 }
 function apply(){if(!PL)return;if(NEWM){const id=Date.now().toString(36),nm=$('#im-n').value.trim()||'新しいリーディングリスト';S=PL.N.map(r=>mk(r));CFG=PL.cfg;LU=Date.now();LS=0;LT=0;CUR=id;save();IDX.push({id,name:nm,n:S.length,p:CURF,cd:Date.now(),rd:Date.now(),ts:Date.now(),ord:Date.now()});saveIdx();PL=null;$('#im').hidden=true;CUR=null;openBook(id);return}S=PL.N.map(r=>{const s=mk(r);if(r.o&&r.o.t===r.t){s.b=r.o.b;s.open=r.o.open}return s});CFG=PL.cfg;LU=Date.now();U=[];R=[];PL=null;$('#im').hidden=true;const e=IDX.find(b=>b.id===CUR),nm=$('#im-n').value.trim();if(e){e.n=S.length;if(nm)e.name=nm;e.ts=Date.now();saveIdx();$('#bt').textContent=e.name}render()}
-$('#im-open').onclick=()=>{NEWM=false;{const e=IDX.find(b=>b.id===CUR);$('#im-n').value=AUTO=e?e.name:''}$('#im-rn').hidden=false;$('#pn').hidden=true;$('#st').setAttribute('aria-expanded','false');$('#im').hidden=false};
+$('#im-open').onclick=()=>{NEWM=false;gsPre(CFG.src);{const e=IDX.find(b=>b.id===CUR);$('#im-n').value=AUTO=e?e.name:''}$('#im-rn').hidden=false;$('#pn').hidden=true;$('#st').setAttribute('aria-expanded','false');$('#im').hidden=false};
 $('#im-x').onclick=()=>{$('#im').hidden=true};
-$('#im-t').oninput=read;$('#im-h').onchange=read;$('#im-go').onclick=plan;$('#im-ok').onclick=apply;
+$('#im-t').oninput=()=>{SRC=null;read()};$('#im-h').onchange=read;$('#im-go').onclick=plan;$('#im-ok').onclick=apply;
 $('#im-m').onchange=()=>{$('#im-ok').hidden=true;PL=null};
-$('#im-f').onchange=e=>{const f=e.target.files[0];if(!f)return;f.arrayBuffer().then(b=>{let t;try{t=new TextDecoder('utf-8',{fatal:true}).decode(b)}catch(x){t=new TextDecoder('shift_jis').decode(b)}$('#im-t').value=t;{const n=$('#im-n'),nm=f.name.replace(/\.[^.]+$/,'');if(!n.value||n.value===AUTO)n.value=AUTO=nm}read()})};
+$('#im-f').onchange=e=>{const f=e.target.files[0];if(!f)return;f.arrayBuffer().then(b=>{SRC=null;let t;try{t=new TextDecoder('utf-8',{fatal:true}).decode(b)}catch(x){t=new TextDecoder('shift_jis').decode(b)}$('#im-t').value=t;{const n=$('#im-n'),nm=f.name.replace(/\.[^.]+$/,'');if(!n.value||n.value===AUTO)n.value=AUTO=nm}read()})};
 let REF=null,READY=false,LAST='',pend=null;
 const setSync=t=>{$('#sy').textContent='同期：'+t};
 const isSample=()=>S.length===T.length&&S.every((x,i)=>x.t===T[i]);
@@ -318,7 +330,7 @@ $('#nf').onclick=()=>{const id='f'+Date.now().toString(36),t=Date.now();IDX.push
 $('#upb').onclick=()=>{const c=ent(CURF);CURF=c?par(c):'root';SORTM=false;renderTop()};
 $('#im-rn').onclick=()=>{const e=IDX.find(b=>b.id===CUR),nm=$('#im-n').value.trim();if(e&&nm){e.name=nm;e.ts=Date.now();saveIdx();$('#bt').textContent=nm;AUTO=nm}$('#im').hidden=true};
 $('#back').onclick=showTop;
-$('#new').onclick=()=>{NEWM=true;$('#im-rn').hidden=true;$('#im-t').value='';$('#im-n').value=AUTO='';read();$('#im').hidden=false};
+$('#new').onclick=()=>{NEWM=true;gsPre(null);$('#im-rn').hidden=true;$('#im-t').value='';$('#im-n').value=AUTO='';read();$('#im').hidden=false};
 function boot(){
  let ix=[];try{ix=JSON.parse(localStorage.getItem('slr-idx'))||[]}catch(e){}
  if(!ix.length){
@@ -329,6 +341,40 @@ function boot(){
  }
  IDX=ix;IDX.forEach(b=>{if(b.cd==null)b.cd=b.ts||0});saveIdx();showTop();
 }
+
+const GID='253445604098-2ft9usle3v44ob68854b2ln3m3i3jefb.apps.googleusercontent.com',GSC='https://www.googleapis.com/auth/spreadsheets.readonly https://www.googleapis.com/auth/drive.appdata';
+let TK=null,TKX=0,TC=null,TCB=null,TNG=null,SRC=null,GSID='',GSN='';
+const gst=()=>{$('#gs-st').textContent=TK&&Date.now()<TKX?'ログイン済み':'未ログイン'};
+const gmsg=t=>{$('#gs-m').textContent=t||''};
+function gtoken(){return new Promise((ok,ng)=>{
+ if(TK&&Date.now()<TKX-60000)return ok(TK);
+ if(!window.google||!google.accounts||!google.accounts.oauth2){ng(new Error('Googleのログイン部品を読み込めていません。通信を確認してください。'));return}
+ TC=TC||google.accounts.oauth2.initTokenClient({client_id:GID,scope:GSC,callback:r=>TCB&&TCB(r),error_callback:e=>TNG&&TNG(new Error(e&&e.type==='popup_closed'?'ログインのウィンドウが閉じられました':'ログインできませんでした（ポップアップがブロックされていないか確認してください）'))});
+ TCB=r=>{if(r.error){ng(new Error(r.error_description||r.error));return}TK=r.access_token;TKX=Date.now()+(+r.expires_in||3600)*1000;gst();ok(TK)};
+ TNG=ng;TC.requestAccessToken();
+})}
+async function gj(url){const t=await gtoken(),r=await fetch(url,{headers:{Authorization:'Bearer '+t}});if(!r.ok){let m='';try{m=(await r.json()).error.message}catch(e){}throw new Error(r.status===403?'権限がないか、APIが有効になっていません（'+m+'）':r.status===404?'スプレッドシートが見つかりません。URLとアクセス権を確認してください。':'読み込みに失敗しました（'+r.status+'）')}return r.json()}
+const sid=u=>{const m=/\/spreadsheets\/d\/([a-zA-Z0-9_-]+)/.exec(u)||/^([a-zA-Z0-9_-]{20,})$/.exec(u.trim());return m&&m[1]};
+const tsv=rows=>rows.map(r=>r.map(c=>{const s=String(c);return/[\t\n\r"]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s}).join('\t')).join('\n');
+function gsPre(s){$('#gs-u').value=s?'https://docs.google.com/spreadsheets/d/'+s.id+'/edit':'';$('#gs-tl').hidden=true;$('#gs-go').hidden=true;$('#gs-re').hidden=!s;if(s)$('#gs-re').textContent='前回のシート「'+s.title+'」から再取得';SRC=null;gmsg('');gst()}
+async function loadSheet(id,title,name){
+ const d=await gj('https://sheets.googleapis.com/v4/spreadsheets/'+id+'/values/'+encodeURIComponent(title)+'?majorDimension=ROWS&valueRenderOption=FORMATTED_VALUE');
+ if(!d.values||!d.values.length){gmsg('そのシートにはデータがありません。');return}
+ $('#im-t').value=tsv(d.values);read();SRC={id,title};
+ const n=$('#im-n');if(name&&(!n.value||n.value===AUTO))n.value=AUTO=name;
+ gmsg('');$('#im-s').textContent=d.values.length+'行を読み込みました。列の割り当てを確認して、「読み込み」を押してください。';
+}
+const guard=async f=>{try{gmsg('');await f()}catch(e){gmsg(e.message||String(e))}};
+$('#gs-login').onclick=()=>guard(async()=>{await gtoken()});
+$('#gs-tabs').onclick=()=>guard(async()=>{
+ const id=sid($('#gs-u').value);if(!id){gmsg('スプレッドシートのURLを入力してください。');return}
+ const d=await gj('https://sheets.googleapis.com/v4/spreadsheets/'+id+'?fields=properties.title,sheets.properties(sheetId,title)');
+ const gid=(/[#&?]gid=(\d+)/.exec($('#gs-u').value)||[])[1],sel=$('#gs-sel');
+ sel.innerHTML=d.sheets.map(s=>`<option value="${esc(s.properties.title)}"${String(s.properties.sheetId)===gid?' selected':''}>${esc(s.properties.title)}</option>`).join('');
+ GSID=id;GSN=d.properties.title;$('#gs-tl').hidden=false;$('#gs-go').hidden=false;
+});
+$('#gs-go').onclick=()=>guard(()=>loadSheet(GSID,$('#gs-sel').value,GSN));
+$('#gs-re').onclick=()=>guard(async()=>{const s=CFG.src;if(s)await loadSheet(s.id,s.title,'')});
 setSync('この端末のみ');
 boot();
 if('serviceWorker' in navigator)addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
