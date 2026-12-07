@@ -78,15 +78,15 @@ a.w{color:inherit;text-decoration:underline dotted var(--acc);-webkit-touch-call
 .sheet select{margin-left:8px;max-width:60%}
 .sheet fieldset{border:1px solid var(--line);border-radius:8px;margin:8px 0}
 #im-p{overflow-x:auto}#im-p table{border-collapse:collapse;font-size:12px}#im-p td{border:1px solid var(--line);padding:3px 6px;white-space:nowrap}#im-p .hd td{font-weight:600;background:var(--card)}
-.act{display:flex;gap:8px;margin-top:12px}.act button,#im-open{min-height:44px;padding:0 14px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);font:inherit;cursor:pointer}
-#im-open{width:100%;margin-top:6px}
+.act{display:flex;gap:8px;margin-top:12px}.act button,#im-open,#sy-go,#sy-go2{min-height:44px;padding:0 14px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);font:inherit;cursor:pointer}
+#im-open,#sy-go,#sy-go2{width:100%;margin-top:6px}
 .sheet input[type=text],.sheet input[type=url]{display:block;width:100%;min-height:40px;margin:4px 0;padding:0 10px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);font:inherit}
 #gs button{min-height:40px;margin:4px 6px 4px 0;padding:0 12px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);font:inherit;font-size:14px;cursor:pointer}
 #gs button[hidden]{display:none}
 #gs-m{margin:4px 0 0;color:var(--cut);font-size:13px}
 </style></head><body>
 <h1>スラッシュリーディング・ツリー</h1>
-<div id="top"><div class="tb"><label>並び順<select id="so"><option value="read">最後に読んだ順</option><option value="date">取り込み日付順（新しい順）</option><option value="name">名前順</option><option value="manual">手動順</option></select></label><button id="srt" hidden>手動で並び替え</button></div>
+<div id="top"><p class="hint sy">同期：未接続</p><button id="sy-go2" class="sybtn">Googleでログインして同期を始める</button><div class="tb"><label>並び順<select id="so"><option value="read">最後に読んだ順</option><option value="date">取り込み日付順（新しい順）</option><option value="name">名前順</option><option value="manual">手動順</option></select></label><button id="srt" hidden>手動で並び替え</button></div>
 <div id="crumb" hidden><button id="upb">← 上の階層</button> <b id="cp"></b></div>
 <div id="tl"></div><div class="two"><button id="nf">新しいフォルダ</button><button id="new">新しいリーディングリストを取り込む</button></div></div>
 <div id="app" hidden>
@@ -101,7 +101,8 @@ a.w{color:inherit;text-decoration:underline dotted var(--acc);-webkit-touch-call
 <label>インデント幅<input type="range" id="o-ind" min="12" max="48" value="24"></label>
 <label>文字サイズ<input type="range" id="o-fs" min="14" max="32" value="18"></label>
 <button id="im-open">取り込み設定…</button>
-<p id="sy" class="hint">同期：未接続</p>
+<p id="sy" class="hint sy">同期：未接続</p>
+<button id="sy-go" class="sybtn">Googleでログインして同期を始める</button>
 </div>
 <section id="im" hidden><div class="sheet">
 <h2>取り込み設定</h2>
@@ -248,10 +249,11 @@ $('#im-t').oninput=()=>{SRC=null;read()};$('#im-h').onchange=read;$('#im-go').on
 $('#im-m').onchange=()=>{$('#im-ok').hidden=true;PL=null};
 $('#im-f').onchange=e=>{const f=e.target.files[0];if(!f)return;f.arrayBuffer().then(b=>{SRC=null;let t;try{t=new TextDecoder('utf-8',{fatal:true}).decode(b)}catch(x){t=new TextDecoder('shift_jis').decode(b)}$('#im-t').value=t;{const n=$('#im-n'),nm=f.name.replace(/\.[^.]+$/,'');if(!n.value||n.value===AUTO)n.value=AUTO=nm}read()})};
 let REF=null,READY=false,LAST='',pend=null;
-const setSync=t=>{$('#sy').textContent='同期：'+t};
+const setSync=t=>document.querySelectorAll('.sy').forEach(e=>{e.textContent='同期：'+t});
+const syb=t=>document.querySelectorAll('.sybtn').forEach(e=>{e.textContent=t});
 const isSample=()=>S.length===T.length&&S.every((x,i)=>x.t===T[i]);
 function payload(){if(!LU&&!isSample()){LU=Date.now();save()}return{lu:LU,cfg:CFG,lib:S.map(x=>({t:x.t,id:x.id,x:x.x,b:x.b,u:x.u,o:x.open,v:x.v})),ls:LS,lt:LT}}
-function push(){clearTimeout(pend);if(!REF||!READY)return;pend=setTimeout(async()=>{const p=JSON.stringify(payload());if(p===LAST)return;if(p.length>200000){setSync('データが大きすぎて同期できません');return}LAST=p;try{await REF.set(JSON.parse(p));setSync('同期済み')}catch(e){LAST='';setSync('同期に失敗しました')}},800)}
+function push(){clearTimeout(pend);if(!REF||!READY)return;pend=setTimeout(async()=>{const p=JSON.stringify(payload());if(p===LAST)return;if(p.length>200000){setSync('データが大きすぎて同期できません');return}LAST=p;try{await REF.set(JSON.parse(p));setSync('同期済み')}catch(e){LAST='';syncErr(e)}},800)}
 function remote(snap){
  if(snap.metadata.hasPendingWrites)return;
  if(!snap.exists){READY=true;setSync('同期済み');push();return}
@@ -270,7 +272,7 @@ function saveIdx(){try{localStorage.setItem('slr-idx',JSON.stringify(IDX))}catch
 function pushIdx(){if(!IREF||!IREADY)return;const p=JSON.stringify(IDX);if(p===IL)return;IL=p;IREF.set({books:JSON.parse(p)}).catch(()=>{IL=''})}
 function remoteIdx(snap){
  if(snap.metadata.hasPendingWrites)return;
- IREADY=true;
+ IREADY=true;setSync('同期済み');
  if(snap.exists&&Array.isArray(snap.data().books)){const m=new Map(IDX.map(b=>[b.id,b]));snap.data().books.forEach(b=>{const o=m.get(b.id);if(!o||(b.ts||0)>(o.ts||0))m.set(b.id,b)});IDX=[...m.values()];IDX.filter(b=>b.del&&b.id!==CUR).forEach(b=>{try{localStorage.removeItem('slr-b-'+b.id)}catch(e){}});try{localStorage.setItem('slr-idx',JSON.stringify(IDX))}catch(e){}if(!$('#top').hidden)renderTop()}
  pushIdx();
 }
@@ -295,7 +297,7 @@ function renderTop(){
  if(RN){const i=$('#rn');i&&i.focus()}
 }
 function mv(id,d){const bs=sortKids(CURF),t=Date.now();bs.forEach((b,k)=>{if(b.ord!==k){b.ord=k;b.ts=t}});const i=bs.findIndex(b=>b.id===id),j=i+d;if(i<0||j<0||j>=bs.length)return;const a=bs[i],c=bs[j];a.ord=j;c.ord=i;a.ts=c.ts=t;saveIdx();renderTop()}
-function subscribeBook(){if(!COL||!CUR)return;REF=COL.doc(CUR==='main'?'library':'b-'+CUR);setSync('接続中…');UNSUB=REF.onSnapshot(remote,()=>setSync('同期エラー'));setTimeout(()=>{if(!READY&&REF)setSync('同期先に届いていません')},10000)}
+function subscribeBook(){if(!COL||!CUR)return;REF=COL.doc(CUR==='main'?'library':'b-'+CUR);setSync('接続中…');UNSUB=REF.onSnapshot(remote,syncErr);setTimeout(()=>{if(!READY&&REF)setSync('同期先に届いていません')},10000)}
 function openBook(id){
  if(CUR)save();
  if(UNSUB){UNSUB();UNSUB=null}
@@ -375,7 +377,42 @@ $('#gs-tabs').onclick=()=>guard(async()=>{
 });
 $('#gs-go').onclick=()=>guard(()=>loadSheet(GSID,$('#gs-sel').value,GSN));
 $('#gs-re').onclick=()=>guard(async()=>{const s=CFG.src;if(s)await loadSheet(s.id,s.title,'')});
+
+const DR='https://www.googleapis.com/drive/v3/',DU='https://www.googleapis.com/upload/drive/v3/',POLL=[];
+let SYNCON=false,RENEWING=false;
+async function dr(url,opt={}){
+ if(!(TK&&Date.now()<TKX-30000))throw new Error('NEEDLOGIN');
+ const r=await fetch(url,{...opt,headers:{Authorization:'Bearer '+TK,...(opt.headers||{})}});
+ if(r.status===401){TKX=0;throw new Error('NEEDLOGIN')}
+ if(!r.ok)throw new Error('Drive '+r.status);
+ return r;
+}
+class DDoc{
+ constructor(n){this.n=n+'.json';this.id=null;this.ver=null;this.st=null}
+ async fid(){if(this.id)return this.id;const r=await(await dr(DR+'files?spaces=appDataFolder&pageSize=1&fields=files(id)&q='+encodeURIComponent("name='"+this.n+"' and trashed=false"))).json();return this.id=(r.files&&r.files[0]&&r.files[0].id)||null}
+ async set(o){const body=JSON.stringify(o),id=await this.fid();let r;
+  if(id)r=await dr(DU+'files/'+id+'?uploadType=media&fields=id,version',{method:'PATCH',headers:{'Content-Type':'application/json'},body});
+  else{const b='slr'+Date.now();r=await dr(DU+'files?uploadType=multipart&fields=id,version',{method:'POST',headers:{'Content-Type':'multipart/related; boundary='+b},body:'--'+b+'\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n'+JSON.stringify({name:this.n,parents:['appDataFolder']})+'\r\n--'+b+'\r\nContent-Type: application/json\r\n\r\n'+body+'\r\n--'+b+'--'})}
+  const j=await r.json();this.id=j.id;this.ver=String(j.version)}
+ async delete(){const id=await this.fid();if(id){await dr(DR+'files/'+id,{method:'DELETE'});this.id=null}}
+ async read(){const id=await this.fid();if(!id)return null;const m=await(await dr(DR+'files/'+id+'?fields=version')).json();if(String(m.version)===this.ver)return 'same';const d=await(await dr(DR+'files/'+id+'?alt=media')).json();this.ver=String(m.version);return d}
+ onSnapshot(cb,err){let on=true;
+  const tick=async()=>{if(!on)return;try{const d=await this.read();if(d==='same')return;if(!d&&this.st==='n')return;this.st=d?'e':'n';cb({exists:!!d,data:()=>d,metadata:{hasPendingWrites:false}})}catch(e){err&&err(e)}};
+  const vis=()=>{if(document.visibilityState==='visible')tick()};
+  const iv=setInterval(tick,20000);document.addEventListener('visibilitychange',vis);POLL.push(tick);tick();
+  return()=>{on=false;clearInterval(iv);document.removeEventListener('visibilitychange',vis);const k=POLL.indexOf(tick);if(k>=0)POLL.splice(k,1)}}
+}
+const syncErr=e=>setSync(e&&e.message==='NEEDLOGIN'?'再ログインが必要です（画面を1回タップしてください）':'同期エラー（通信を確認してください）');
+function startSync(){if(COL)return;COL={doc:n=>new DDoc(n)};IREF=COL.doc('index');IREADY=false;IREF.onSnapshot(remoteIdx,syncErr);if(CUR)subscribeBook()}
+function syncNow(){POLL.slice().forEach(f=>f());LAST='';push();IL='';pushIdx()}
+document.querySelectorAll('.sybtn').forEach(b=>b.onclick=async()=>{try{if(!(TK&&Date.now()<TKX-60000))await gtoken();localStorage.setItem('slr-sync','1');SYNCON=true;if(COL)syncNow();else startSync();syb('今すぐ同期')}catch(e){setSync(e.message||'ログインできませんでした')}});
+document.addEventListener('click',e=>{
+ if(!SYNCON||RENEWING||(TK&&Date.now()<TKX-60000))return;
+ if(e.target.closest&&e.target.closest('#gs-login,.sybtn,#gs-tabs,#gs-go,#gs-re'))return;
+ RENEWING=true;gtoken().then(()=>{RENEWING=false;syncNow()}).catch(()=>{RENEWING=false;syncErr({message:'NEEDLOGIN'})});
+},true);
 setSync('この端末のみ');
 boot();
+if(localStorage.getItem('slr-sync')==='1'){SYNCON=true;startSync();syncErr({message:'NEEDLOGIN'});syb('同期を再開する')}
 if('serviceWorker' in navigator)addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
 </script></body></html>
