@@ -220,7 +220,7 @@ L.addEventListener('touchmove',e=>{if(P&&P.drag)e.preventDefault()},{passive:fal
 L.addEventListener('contextmenu',e=>{if(e.target.closest('.blk'))e.preventDefault()});
 $('#un').onclick=undo;$('#re').onclick=redo;
 $('#fd').onclick=()=>{O.find=!O.find;syncUI();render()};
-$('#st').onclick=()=>{const p=$('#pn');p.hidden=!p.hidden;$('#st').setAttribute('aria-expanded',!p.hidden)};
+$('#st').onclick=()=>{const p=$('#pn');p.hidden=!p.hidden;$('#st').setAttribute('aria-expanded',!p.hidden);if(!p.hidden)hpush('pn')};
 document.addEventListener('pointerdown',e=>{const p=$('#pn');if(!p.hidden&&!p.contains(e.target)&&!$('#st').contains(e.target)){p.hidden=true;$('#st').setAttribute('aria-expanded','false')}});
 addEventListener('resize',()=>fit());
 // 設定はこの端末のブラウザにだけ保存する（同期はしない）
@@ -268,7 +268,7 @@ function plan(){
  $('#im-s').textContent=`${N.length}文を読み込みます（新規${a}・変更${b}（状態を破棄）・削除${old.size}・維持${k}）`;$('#im-ok').hidden=false;
 }
 function apply(){if(!PL)return;if(NEWM){const id=Date.now().toString(36),nm=$('#im-n').value.trim()||'新しいリーディングリスト';S=PL.N.map(r=>mk(r));CFG=PL.cfg;LU=Date.now();LS=0;LT=0;CUR=id;save();IDX.push({id,name:nm,n:S.length,p:CURF,cd:Date.now(),rd:Date.now(),ts:Date.now(),ord:Date.now()});saveIdx();PL=null;$('#im').hidden=true;CUR=null;openBook(id);return}S=PL.N.map(r=>{const s=mk(r);if(r.o&&r.o.t===r.t){s.b=r.o.b;s.open=r.o.open}return s});CFG=PL.cfg;LU=Date.now();U=[];R=[];PL=null;$('#im').hidden=true;const e=IDX.find(b=>b.id===CUR),nm=$('#im-n').value.trim();if(e){e.n=S.length;if(nm)e.name=nm;e.ts=Date.now();saveIdx();$('#bt').textContent=e.name}render()}
-$('#im-open').onclick=()=>{NEWM=false;FF=false;HT=false;$('#im-dl').value='';gsPre(CFG.src);{const e=IDX.find(b=>b.id===CUR);$('#im-n').value=AUTO=e?e.name:''}$('#im-rn').hidden=false;$('#pn').hidden=true;$('#st').setAttribute('aria-expanded','false');$('#im').hidden=false};
+$('#im-open').onclick=()=>{NEWM=false;FF=false;HT=false;$('#im-dl').value='';gsPre(CFG.src);{const e=IDX.find(b=>b.id===CUR);$('#im-n').value=AUTO=e?e.name:''}$('#im-rn').hidden=false;$('#pn').hidden=true;$('#st').setAttribute('aria-expanded','false');$('#im').hidden=false;hpush('im')};
 $('#im-x').onclick=()=>{$('#im').hidden=true};
 $('#im-t').oninput=e=>{SRC=null;if(/paste|drop|cut/i.test(e.inputType||'')){$('#im-dl').value='';FF=false;HT=false}read()};$('#im-h').onchange=()=>{HT=true;read()};$('#im-dl').onchange=read;$('#im-go').onclick=plan;$('#im-ok').onclick=apply;
 $('#im-m').onchange=()=>{$('#im-ok').hidden=true;PL=null};
@@ -285,7 +285,11 @@ const setSync=t=>document.querySelectorAll('.sy').forEach(e=>{e.textContent='同
 const syb=t=>document.querySelectorAll('.sybtn').forEach(e=>{e.textContent=t});
 const isSample=()=>S.length===T.length&&S.every((x,i)=>x.t===T[i]);
 function payload(){if(!LU&&!isSample()){LU=Date.now();save()}return{lu:LU,cfg:CFG,lib:S.map(x=>({t:x.t,id:x.id,x:x.x,b:x.b,u:x.u,o:x.open,v:x.v})),ls:LS,lt:LT}}
-function push(){clearTimeout(pend);if(!REF||!READY)return;pend=setTimeout(async()=>{const p=JSON.stringify(payload());if(p===LAST)return;if(p.length>MAXP){setSync('データが大きすぎて同期できません');return}LAST=p;try{await REF.set(JSON.parse(p));setSync('同期済み')}catch(e){LAST='';syncErr(e)}},800)}
+function push(){clearTimeout(pend);pend=null;if(!REF||!READY)return;pend=setTimeout(doPush,800)}
+async function doPush(){pend=null;if(!REF||!READY)return;const p=JSON.stringify(payload());if(p===LAST)return;if(p.length>MAXP){setSync('データが大きすぎて同期できません');return}LAST=p;try{await REF.set(JSON.parse(p));setSync('同期済み')}catch(e){LAST='';syncErr(e)}}
+// アプリが裏に回る・閉じるときは、0.8秒待たずに送る（スマホは裏に回るとすぐ処理が止まるため）
+function flush(){if(pend){clearTimeout(pend);doPush()}}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')flush()});addEventListener('pagehide',flush);
 function remote(snap){
  if(snap.metadata.hasPendingWrites)return;
  if(!snap.exists){READY=true;setSync('同期済み');push();return}
@@ -354,7 +358,7 @@ function openBook(id){
  CUR=id;loadBook(id);U=[];R=[];LAST='';READY=false;REF=null;
  if(COL)subscribeBook();else setSync('この端末のみ');
  const e=IDX.find(b=>b.id===id);if(e){e.rd=Date.now();saveIdx()}$('#bt').textContent=e?e.name:'';
- $('#top').hidden=true;$('#app').hidden=false;$('#bar').hidden=false;render();scrollTo(0,0);setTimeout(toLast,100);
+ $('#top').hidden=true;$('#app').hidden=false;$('#bar').hidden=false;render();scrollTo(0,0);setTimeout(toLast,100);hpush('book');
 }
 function showTop(){
  if(CUR){const e0=ent(CUR);clearTimeout(pend);
@@ -367,7 +371,7 @@ function showTop(){
 function delBook(id){const ids=descIds(id),t=Date.now();ids.forEach(i=>{const e=ent(i);if(!e)return;e.del=true;e.ts=t;if(e.k!=='f'){try{localStorage.removeItem('slr-b-'+i)}catch(x){}if(COL)COL.doc(i==='main'?'library':'b-'+i).delete().then(()=>{e.gone=true}).catch(()=>{})}});saveIdx();renderTop()}
 $('#tl').onclick=e=>{const g=a=>e.target.closest('['+a+']');let t;
  if(t=g('data-o')){openBook(t.dataset.o);return}
- if(t=g('data-f')){CURF=t.dataset.f;SORTM=false;renderTop();return}
+ if(t=g('data-f')){CURF=t.dataset.f;SORTM=false;renderTop();hpush('f');return}
  if(t=g('data-r')){RN=t.dataset.r;MV=null;renderTop();return}
  if(t=g('data-mv')){MV=t.dataset.mv;RN=null;renderTop();return}
  if(t=g('data-mo')){const b=ent(t.dataset.mo);if(b){b.p=$('#mvs').value;b.ts=Date.now();fixIdx();saveIdx()}MV=null;renderTop();return}
@@ -384,7 +388,7 @@ $('#nf').onclick=()=>{const id='f'+Date.now().toString(36),t=Date.now();IDX.push
 $('#upb').onclick=()=>{const c=ent(CURF);CURF=c?par(c):'root';SORTM=false;renderTop()};
 $('#im-rn').onclick=()=>{const e=IDX.find(b=>b.id===CUR),nm=$('#im-n').value.trim();if(e&&nm){e.name=nm;e.ts=Date.now();saveIdx();$('#bt').textContent=nm;AUTO=nm}$('#im').hidden=true};
 $('#back').onclick=showTop;
-$('#new').onclick=()=>{NEWM=true;gsPre(null);$('#im-rn').hidden=true;FF=false;HT=false;$('#im-dl').value='';$('#im-t').value='';$('#im-n').value=AUTO='';read();$('#im').hidden=false};
+$('#new').onclick=()=>{NEWM=true;gsPre(null);$('#im-rn').hidden=true;FF=false;HT=false;$('#im-dl').value='';$('#im-t').value='';$('#im-n').value=AUTO='';read();$('#im').hidden=false;hpush('im')};
 function boot(){
  let ix=[];try{ix=JSON.parse(localStorage.getItem('slr-idx'))||[]}catch(e){}
  if(!ix.length){
@@ -479,6 +483,14 @@ document.addEventListener('click',e=>{
  if(e.target.closest&&e.target.closest('#gs-login,.sybtn,#gs-tabs,#gs-go,#gs-re'))return;
  RENEWING=true;gtoken().then(()=>{RENEWING=false;syncNow()}).catch(e=>{RENEWING=false;if(e.message===SUP)return;NOASK=Date.now()+300000;syncErr({message:'NEEDLOGIN'})});
 },true);
+// 「戻る」操作：本・取り込み画面・設定・フォルダを開くたびに履歴へ記録し、「戻る」でいちばん上の画面を閉じる。
+// ボタンで閉じた画面の履歴は残るので、「戻る」のときに、すでに閉じている分は飛ばして次を閉じる
+const HS=[];
+function hpush(n){HS.push(n);try{history.pushState({slr:HS.length},'')}catch(e){}}
+function isOpen(n){return n==='im'?!$('#im').hidden:n==='pn'?!$('#pn').hidden:n==='book'?!!CUR:n==='f'?CURF!=='root':false}
+function closeLayer(n){if(n==='im')$('#im').hidden=true;else if(n==='pn'){$('#pn').hidden=true;$('#st').setAttribute('aria-expanded','false')}else if(n==='book')showTop();else if(n==='f'){const c=ent(CURF);CURF=c?par(c):'root';SORTM=false;RN=null;MV=null;renderTop()}}
+addEventListener('popstate',e=>{const d=(e.state&&e.state.slr)||0;if(d>=HS.length)return;let done=false;while(HS.length>d){const n=HS.pop();if(isOpen(n)){closeLayer(n);done=true}}if(!done&&HS.length)history.back()});
+try{history.replaceState({slr:0},'')}catch(e){}
 setSync('この端末のみ');
 boot();
 let WAS=null;try{WAS=localStorage.getItem('slr-sync')}catch(e){}
