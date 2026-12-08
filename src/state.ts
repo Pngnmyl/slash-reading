@@ -29,6 +29,11 @@ export const bookKey = (id: string) => 'slr-b-' + id;
 export const SYNC_KEY = 'slr-sync';
 /** 一覧のいちばん上の階層（ルート）のID */
 export const ROOT = 'root';
+/**
+ * 文のIDの中で、インデックスの値を区切る文字（ふつうの文章には出てこない制御文字「ユニット区切り」）。
+ * インデックスを複数の列にしても、古い版と同じ1つの文字列（Sentence.id）として保存・同期できるように、この文字でつなぐ
+ */
+export const INDEX_SEPARATOR = '\u001f';
 
 /** 共有の状態：画面や同期のあいだで読み書きする値。参照は ST.名前 */
 export interface State {
@@ -146,7 +151,7 @@ export interface State {
   /** 削除済みの本のDriveファイルの片付けを、この回の起動で済ませた */
   cleanedUp: boolean;
 }
-/** 取り込みの設定の初期値（英文は1列目、IDの列なし、表示用の列なし） */
+/** 取り込みの設定の初期値（英文は1列目、インデックスの列なし、表示用の列なし） */
 const emptyCfg = (): Cfg => ({ en: 0, id: -1, disp: [], head: [] });
 export const ST: State = {
   curBook: null,

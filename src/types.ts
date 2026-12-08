@@ -24,7 +24,7 @@ export interface Sentence {
   open: boolean;
   /** 英文（単語を空白1つでつないだもの） */
   text: string;
-  /** 取り込みのIDの列の値（なければ空） */
+  /** インデックスの列の値（複数の列は INDEX_SEPARATOR でつなぐ。なければ空）。取り込み直しの照合にも使う */
   id: string;
   /** 和訳などの、表示用の列の値 */
   columns: string[];
@@ -59,8 +59,12 @@ export interface SheetSrc {
 export interface Cfg {
   /** 英文の列 */
   en: number;
-  /** IDの列（-1はなし） */
+  /** インデックスの最初の列（-1はなし）。インデックスを1列しか選べなかった古い版との互換のために残す */
   id: number;
+  /** インデックスの列（複数選べる。ない古いデータは id の1列だけ） */
+  idx?: number[];
+  /** インデックスの列の見出し（各文の左上のインデックスに、マウスを乗せる・タップすると出す） */
+  idxHead?: string[];
   /** 表示用の列 */
   disp: number[];
   /** 表示用の列の見出し */

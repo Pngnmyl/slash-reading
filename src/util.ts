@@ -59,7 +59,6 @@ interface Dynamic {
   '#rename-input': HTMLInputElement;
   '#move-target': HTMLSelectElement;
   '#import-english-column': HTMLSelectElement;
-  '#import-id-column': HTMLSelectElement;
   '#items [data-save-name]': HTMLButtonElement;
 }
 

@@ -305,11 +305,11 @@ test('英文・訳・見出し・名前に入ったタグは、文字のまま�
     localStorage.setItem(
       'slr-b-x',
       JSON.stringify({
-        CFG: { en: 0, id: -1, disp: [0], head: [evil] },
+        CFG: { en: 0, id: 1, idx: [1], idxHead: [evil], disp: [0], head: [evil] },
         LU: 1,
         LS: 0,
         LT: 0,
-        S: [{ t: 'Hello ' + evil + ' & more', id: '', x: [evil], b: [], u: 0, v: 0, open: false }],
+        S: [{ t: 'Hello ' + evil + ' & more', id: evil, x: [evil], b: [], u: 0, v: 0, open: false }],
       }),
     );
   }, evil);
@@ -317,6 +317,8 @@ test('英文・訳・見出し・名前に入ったタグは、文字のまま�
   await expect(app.page.locator('#items .item-open b')).toHaveText('Book ' + evil);
   await app.openBook('Book');
   await expect(app.sentence(0).locator('.flat')).toHaveText('Hello ' + evil + ' & more');
+  await expect(app.sentence(0).locator('.sentence-index')).toHaveText(evil);
+  await expect(app.sentence(0).locator('.sentence-index')).toHaveAttribute('data-names', evil);
   await app.expand(0);
   await app.sentence(0).locator('.page-button[data-step="1"]').click();
   await expect(app.sentence(0).locator('.column-text')).toHaveText(evil);
@@ -325,4 +327,84 @@ test('英文・訳・見出し・名前に入ったタグは、文字のまま�
   await app.page.waitForTimeout(300);
   expect(await app.page.evaluate(() => (window as unknown as { __xss?: number }).__xss)).toBeUndefined();
   await expect(app.page.locator('#sentences img')).toHaveCount(0);
+});
+
+test.describe('インデックスの列名', () => {
+  /** インデックスの付いた本を置いて開く（index は文ごとのインデックス、names は列名） */
+  async function openIndexed(app: import('./helpers').App, names: string[] | null) {
+    await app.page.evaluate(names => {
+      const sep = '\u001f';
+      localStorage.setItem('slr-idx', JSON.stringify([{ id: 'ix', name: '索引つき', n: 2, cd: 1, ts: 1 }]));
+      localStorage.setItem(
+        'slr-b-ix',
+        JSON.stringify({
+          CFG: names
+            ? { en: 2, id: 0, idx: [0, 1], idxHead: names, disp: [], head: [] }
+            : { en: 1, id: 0, disp: [], head: [] },
+          LU: 1,
+          LS: 0,
+          LT: 0,
+          S: [
+            {
+              t: 'The first sentence is here.',
+              id: names ? '2' + sep + '15' : '7',
+              x: [],
+              b: [],
+              u: 0,
+              v: 0,
+              open: false,
+            },
+            { t: 'No index on this one.', id: '', x: [], b: [], u: 0, v: 0, open: false },
+          ],
+        }),
+      );
+    }, names);
+    await app.reload();
+    await app.openBook('索引つき');
+  }
+  /** 列名のポップが出ているか（CSSの ::after で出すので、計算された表示で調べる） */
+  const popup = (app: import('./helpers').App) =>
+    app
+      .sentence(0)
+      .locator('.sentence-index')
+      .evaluate(e => {
+        const st = getComputedStyle(e, '::after');
+        return st.display === 'none' ? null : st.content;
+      });
+
+  test('マウスを乗せると列名が出て、離すと消える', async ({ app }) => {
+    await openIndexed(app, ['章', '番号']);
+    await expect(app.sentence(0).locator('.sentence-index')).toHaveText('2 - 15');
+    expect(await popup(app)).toBeNull();
+    await app.sentence(0).locator('.sentence-index').hover();
+    expect(await popup(app)).toBe('"章 - 番号"');
+    await app.page.locator('#book-title').hover();
+    expect(await popup(app)).toBeNull();
+  });
+
+  test.describe('スマホ（タッチ）', () => {
+    test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 800 } });
+
+    test('タップすると列名が出て、もう一度タップするか、ほかを押すと消える', async ({ app }) => {
+      await openIndexed(app, ['章', '番号']);
+      const index = app.sentence(0).locator('.sentence-index');
+      await index.tap();
+      expect(await popup(app)).toBe('"章 - 番号"');
+      await index.tap();
+      expect(await popup(app)).toBeNull();
+      await index.tap();
+      await app.page.locator('#book-title').tap();
+      expect(await popup(app)).toBeNull();
+      // インデックスを押しても、文は展開しない・分割しない
+      expect(await app.state(0)).toMatchObject({ open: false, b: [[0, 5, 0]] });
+    });
+  });
+
+  test('インデックスを1列しか選べなかった古い版のデータは、列名を「ID」と出す', async ({ app }) => {
+    await openIndexed(app, null);
+    await expect(app.sentence(0).locator('.sentence-index')).toHaveText('7');
+    await app.sentence(0).locator('.sentence-index').hover();
+    expect(await popup(app)).toBe('"ID"');
+    await expect(app.sentence(1).locator('.sentence-index')).toHaveCount(0);
+  });
 });

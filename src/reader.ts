@@ -1,6 +1,6 @@
 // 本の画面：描画、分割・ドラッグ・再結合、元に戻す・やり直す、ページめくり、検索モード、効果音、設定
 import { pushLayer } from './history.js';
-import { settings, ST, limitDepths, saveBook } from './state.js';
+import { INDEX_SEPARATOR, settings, ST, limitDepths, saveBook } from './state.js';
 import { schedulePush } from './sync.js';
 import type { Press, Sentence, UndoEntry } from './types.js';
 import { $, listEl, escapeHtml } from './util.js';
@@ -154,13 +154,34 @@ export const sentenceHtml = (x: Sentence, i: number) => {
     (x.open ? ' open' : '') +
     (x.page ? ' paging' : '') +
     (x.open && x.columns.length ? ' has-columns' : '') +
-    (ST.lastSentenceAt && i === ST.lastSentence ? ' last-read' : '');
+    (ST.lastSentenceAt && i === ST.lastSentence ? ' last-read' : '') +
+    (x.id ? ' has-index' : '');
   const toggle = `<button class="toggle" data-sentence="${i}" aria-label="${x.open ? '折りたたむ' : '展開する'}">${x.open ? '⊖' : '⊕'}</button>`;
   const body = x.page ? columnHtml(x) : x.open ? blocksHtml(x, i) : flatHtml(x);
   return (
-    `<article class="${cls}">${toggle}${x.page ? pageButton(i, -1) : ''}<div class="sentence-body">${body}</div>` +
+    `<article class="${cls}">${indexHtml(x)}${toggle}${x.page ? pageButton(i, -1) : ''}<div class="sentence-body">${body}</div>` +
     (x.open && x.columns.length ? pageButton(i, 1) : '') +
     '</article>'
+  );
+};
+/** インデックスの列の見出し（古いデータには見出しがないので、1列の「ID」とする） */
+const indexNames = () => ST.cfg.idxHead || (ST.cfg.id >= 0 ? ['ID'] : []);
+/**
+ * 文の左上に小さく出すインデックス（例「2 - 15」）。値が空の列は出さない。
+ * マウスを乗せる・タップすると、列名（例「章 - 番号」）を出す（data-names の文字をCSSで表示する）
+ */
+export const indexHtml = (x: Sentence) => {
+  const names = indexNames(),
+    pairs = x.id
+      .split(INDEX_SEPARATOR)
+      .map((value, j) => [value.trim(), names[j] || 'インデックス'])
+      .filter(([value]) => value);
+  if (!pairs.length) return '';
+  const values = pairs.map(p => p[0]).join(' - '),
+    columnNames = pairs.map(p => p[1]).join(' - ');
+  return (
+    `<button class="sentence-index" type="button" data-names="${escapeHtml(columnNames)}"` +
+    ` aria-label="${escapeHtml(columnNames + '：' + values)}">${escapeHtml(values)}</button>`
   );
 };
 /** 単語の辞書（Oxford Learner's Dictionaries）の検索URL。前後の記号は除き、小文字にする */
@@ -510,6 +531,14 @@ function loadSettings() {
  */
 function onListClick(e: MouseEvent) {
   const target = e.target as Element;
+  // インデックス：タップで列名を出す・しまう（スマホにはマウスを乗せる操作がないため）
+  const index = target.closest('.sentence-index');
+  if (index) {
+    const show = !index.classList.contains('popped');
+    hideIndexNames();
+    index.classList.toggle('popped', show);
+    return;
+  }
   const pager = target.closest<HTMLButtonElement>('.page-button,.back-to-english');
   if (pager && !pager.disabled) {
     const i = +pager.dataset.sentence!,
@@ -539,6 +568,10 @@ function onListClick(e: MouseEvent) {
       render();
     }, 0);
   }
+}
+/** タップで出したインデックスの列名を、しまう */
+function hideIndexNames() {
+  listEl.querySelectorAll('.sentence-index.popped').forEach(e => e.classList.remove('popped'));
 }
 /** Ctrl+Z（Mac は ⌘Z）で戻す、Ctrl+Shift+Z・Ctrl+Y でやり直す。文字の入力中はブラウザの操作に任せる */
 function onKeyDown(e: KeyboardEvent) {
@@ -629,4 +662,8 @@ export function init() {
   // 画面の幅が変わると、英文の折り返しが変わり、ガイド線の長さも変わる
   addEventListener('resize', () => fitGuides());
   document.addEventListener('keydown', onKeyDown);
+  // インデックスの外を押したら、出していた列名をしまう
+  document.addEventListener('pointerdown', e => {
+    if (!(e.target as Element).closest?.('.sentence-index')) hideIndexNames();
+  });
 }

@@ -82,6 +82,61 @@ h1 {
   padding: 14px 0;
   border-top: 1px solid var(--line);
 }
+/* ---- インデックス（取り込みで選んだ列の値。文の左上に小さく出す） ---- */
+/* インデックスのある文は、上の余白を広げて、インデックスの置き場所にする */
+.sentence.has-index {
+  padding-top: 22px;
+}
+.sentence-index {
+  position: absolute;
+  top: 3px;
+  left: 0;
+  max-width: 100%;
+  padding: 0 4px;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  color: var(--muted);
+  font: 11px/16px system-ui, sans-serif;
+  white-space: nowrap; /* 長いときは折り返さず、はみ出た分を … にする（文の本体に重ならないように） */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: help;
+}
+/* 列名のポップ：インデックスの下に、列名（data-names。JSが入れる）を出す。ふだんは隠しておく */
+.sentence-index::after {
+  content: attr(data-names);
+  display: none;
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 6;
+  margin-top: 2px;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: var(--ink);
+  color: var(--bg);
+  white-space: nowrap;
+}
+/* タップしたとき（popped。JSが付け外しする）と、キーボードで選んだときに出す。
+   overflow: hidden のままだとポップが切れるので、出すあいだは外す */
+.sentence-index.popped,
+.sentence-index:focus-visible {
+  overflow: visible;
+}
+.sentence-index.popped::after,
+.sentence-index:focus-visible::after {
+  display: block;
+}
+/* マウスのある端末（PC）では、乗せるだけで出す（スマホはタップ後に出たままにならないよう、ここには含めない） */
+@media (hover: hover) {
+  .sentence-index:hover {
+    overflow: visible;
+  }
+  .sentence-index:hover::after {
+    display: block;
+  }
+}
 .toggle {
   flex: none;
   margin-top: 7px;

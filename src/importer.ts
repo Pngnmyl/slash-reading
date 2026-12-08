@@ -3,7 +3,7 @@ import { SUPERSEDED, sheetsGet, showLoginState, getToken } from './google.js';
 import { pushLayer } from './history.js';
 import { openBook, saveItems } from './library.js';
 import { render } from './reader.js';
-import { ST, makeSentence, saveBook } from './state.js';
+import { INDEX_SEPARATOR, ST, makeSentence, saveBook } from './state.js';
 import { $, escapeHtml } from './util.js';
 import type { PlanRow, Sentence, SheetSrc } from './types.js';
 
@@ -116,9 +116,9 @@ function guessEnglishColumn(body: string[][], columns: number[]) {
   }
   return best;
 }
-/** 見出しが「ID」「番号」「No」の列を、IDの列と見なす（なければ -1） */
-function guessIdColumn(header: string[], columns: number[], english: number) {
-  return columns.find(i => i !== english && /^(id|番号|no\.?)$/i.test((header[i] || '').trim())) ?? -1;
+/** 見出しが「ID」「番号」「No」の列を、インデックスの列の候補にする（最初から選んでおく） */
+function guessIndexColumns(header: string[], columns: number[], english: number) {
+  return columns.filter(i => i !== english && /^(id|番号|no\.?)$/i.test((header[i] || '').trim()));
 }
 /** 貼り付け欄の内容を読み取り、列の割り当てと、先頭の数行の見本を表示する */
 export function readImportText() {
@@ -150,16 +150,17 @@ export function readImportText() {
     columns = [...Array(width).keys()],
     nameOf = (i: number) => (hasHeader && header[i]?.trim() ? header[i].trim() : '列' + columnName(i)),
     english = guessEnglishColumn(body, columns),
-    id = hasHeader ? guessIdColumn(header, columns, english) : -1;
-  // 列の割り当ての欄：英文の列、IDの列（取り込み直しのときの照合用）、表示用の列（英文とIDの列以外を最初から選んでおく）
+    index = hasHeader ? guessIndexColumns(header, columns, english) : [];
+  // 列の割り当ての欄：英文の列、インデックスの列（各文の左上に表示し、取り込み直しの照合にも使う）、
+  // 表示用の列（英文とインデックスの列以外を最初から選んでおく）
   const option = (i: number, selected: boolean) =>
     `<option value="${i}"${selected ? ' selected' : ''}>${escapeHtml(nameOf(i))}</option>`;
-  const shown = (i: number) =>
-    `<label><input type="checkbox" class="shown-column" value="${i}"${i !== english && i !== id ? ' checked' : ''}> ${escapeHtml(nameOf(i))}</label>`;
+  const checkbox = (cls: string, i: number, checked: boolean) =>
+    `<label><input type="checkbox" class="${cls}" value="${i}"${checked ? ' checked' : ''}> ${escapeHtml(nameOf(i))}</label>`;
   $('#import-columns').innerHTML =
     `<label>英文の列<select id="import-english-column">${columns.map(i => option(i, i === english)).join('')}</select></label>` +
-    `<label>IDの列<select id="import-id-column"><option value="-1">なし（英文で照合）</option>${columns.map(i => option(i, i === id)).join('')}</select></label>` +
-    `<fieldset><legend>表示用の列</legend>${columns.map(shown).join('')}</fieldset>`;
+    `<fieldset><legend>インデックスの列（複数選べます。選ばなければ英文で照合）</legend>${columns.map(i => checkbox('index-column', i, index.includes(i))).join('')}</fieldset>` +
+    `<fieldset><legend>表示用の列</legend>${columns.map(i => checkbox('shown-column', i, i !== english && !index.includes(i))).join('')}</fieldset>`;
   // 見本は先頭の3行だけ、各項目は40文字まで（長い表でも画面が埋まらないように）
   const cells = (r: string[]) => columns.map(i => `<td>${escapeHtml((r[i] || '').slice(0, 40))}</td>`).join('');
   $('#import-preview').innerHTML =
@@ -171,14 +172,19 @@ export function readImportText() {
     '</table>';
 }
 /**
- * 今の本の文と照らし合わせるための鍵：IDがあればID、なければ英文（同じ英文が複数あれば、何番目かも付ける）。
- * seen は英文ごとの出てきた回数（呼ぶ側で、今の本用と取り込む表用に別々に用意する）
+ * 今の本の文と照らし合わせるための鍵：インデックスがあればインデックス、なければ英文。
+ * 同じ鍵が複数あれば、何番目かも付ける（インデックスが「章」だけのように重なっていても、順に対応させるため）。
+ * seen は鍵ごとの出てきた回数（呼ぶ側で、今の本用と取り込む表用に別々に用意する）
  */
 const matchKey = (id: string, text: string, seen: Record<string, number>) => {
-  if (id) return 'i:' + id;
-  const k = 't:' + text;
+  const k = id ? 'i:' + id : 't:' + text;
   seen[k] = (seen[k] || 0) + 1;
   return k + '#' + seen[k];
+};
+/** インデックスの列の値を、1つの文字列（Sentence.id）にする。どの列も空なら空（英文で照合する） */
+const indexOf = (r: string[], index: number[]) => {
+  const values = index.map(j => (r[j] || '').trim());
+  return values.some(v => v) ? values.join(INDEX_SEPARATOR) : '';
 };
 /** 列の割り当てに従って表を文に変え、今の本と照らし合わせて、反映の内容（件数）を表示する */
 export function planImport() {
@@ -187,8 +193,11 @@ export function planImport() {
     return;
   }
   const hasHeader = $('#import-header').checked,
+    headingOf = (j: number) => (hasHeader ? (ST.importRows[0][j] || '').trim() : '') || '列' + columnName(j),
     english = +$('#import-english-column')!.value,
-    id = +$('#import-id-column')!.value,
+    index = [...document.querySelectorAll<HTMLInputElement>('#import-columns .index-column:checked')].map(
+      e => +e.value,
+    ),
     shown = [...document.querySelectorAll<HTMLInputElement>('#import-columns .shown-column:checked')].map(
       e => +e.value,
     );
@@ -201,7 +210,7 @@ export function planImport() {
     .map(
       (r): PlanRow => ({
         t: (r[english] || '').trim().replace(/\s+/g, ' '),
-        id: id >= 0 ? (r[id] || '').trim() : '',
+        id: indexOf(r, index),
         x: shown.map(j => r[j] || ''),
       }),
     )
@@ -229,9 +238,11 @@ export function planImport() {
     cfg: {
       src: ST.sheetSrc,
       en: english,
-      id,
+      id: index.length ? index[0] : -1,
+      idx: index,
+      idxHead: index.map(headingOf),
       disp: shown,
-      head: shown.map(j => (hasHeader ? (ST.importRows[0][j] || '').trim() : '列' + columnName(j))),
+      head: shown.map(headingOf),
     },
     isNew: ST.importingNew,
     book: ST.importingNew ? null : ST.curBook,
@@ -496,7 +507,13 @@ export function init() {
   };
   $('#import-delimiter').onchange = readImportText;
   // 列の割り当てを変えたら、読み込み直しが必要
-  $('#import-columns').onchange = () => {
+  $('#import-columns').onchange = e => {
+    // インデックスにした列は、ふつう表示用の列にはしない（同じ値が文の左上と和訳の位置の両方に出ないように）。外すのは選んだときだけ
+    const box = e.target as HTMLInputElement;
+    if (box.classList.contains('index-column') && box.checked) {
+      const shown = document.querySelector<HTMLInputElement>(`#import-columns .shown-column[value="${box.value}"]`);
+      if (shown) shown.checked = false;
+    }
     $('#import-apply').hidden = true;
     ST.importPlan = null;
   };

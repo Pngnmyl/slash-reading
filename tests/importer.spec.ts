@@ -55,7 +55,7 @@ test.describe('貼り付け', () => {
     await expect(app.page.locator('#import-header')).toBeChecked();
   });
 
-  test('タブ区切り（スプレッドシートからの貼り付け）：英文とIDの列を自動で選び、残りを表示用にする', async ({
+  test('タブ区切り（スプレッドシートからの貼り付け）：英文の列と、見出しが「ID」の列をインデックスとして自動で選び、残りを表示用にする', async ({
     app,
   }) => {
     await paste(
@@ -65,7 +65,8 @@ test.describe('貼り付け', () => {
     );
     await expect(app.page.locator('#import-delimiter-hint')).toContainText('タブ区切り');
     await expect(app.page.locator('#import-english-column')).toHaveValue('2');
-    await expect(app.page.locator('#import-id-column')).toHaveValue('0');
+    await expect(app.page.locator('#import-columns .index-column:checked')).toHaveCount(1);
+    await expect(app.page.locator('#import-columns .index-column[value="0"]')).toBeChecked();
     await expect(app.page.locator('#import-columns .shown-column:checked')).toHaveCount(1);
     await expect(app.page.locator('#import-columns .shown-column[value="1"]')).toBeChecked();
     await app.page.locator('#import-read').click();
@@ -78,6 +79,37 @@ test.describe('貼り付け', () => {
     await app.sentence(0).locator('.page-button[data-step="1"]').click();
     await expect(app.sentence(0).locator('.column-heading')).toContainText('Japanese');
     await expect(app.sentence(0).locator('.column-text')).toHaveText('最初の文');
+  });
+
+  test('インデックスの列を複数選ぶと、各文の左上に「値 - 値」で表示する（空の列は出さない）', async ({ app }) => {
+    await paste(
+      app,
+      'Chapter\tNo\tEnglish\n2\t15\tThe first sentence is here.\n2\t\tThe second one is here too.\n\t\tThe third has no index.',
+      '索引',
+    );
+    // 「No」は自動で選ばれる。「Chapter」を選び足す
+    await expect(app.page.locator('#import-columns .index-column[value="1"]')).toBeChecked();
+    await app.page.locator('#import-columns .index-column[value="0"]').check();
+    // インデックスにした列は、表示用の列から自動で外れる
+    await expect(app.page.locator('#import-columns .shown-column[value="0"]')).not.toBeChecked();
+    await app.page.locator('#import-read').click();
+    await app.page.locator('#import-apply').click();
+    const index = (i: number) => app.sentence(i).locator('.sentence-index');
+    await expect(index(0)).toHaveText('2 - 15');
+    await expect(index(0)).toHaveAttribute('data-names', 'Chapter - No');
+    await expect(index(1)).toHaveText('2');
+    await expect(index(1)).toHaveAttribute('data-names', 'Chapter');
+    await expect(index(2)).toHaveCount(0);
+    expect(await app.run(S => [S.st.cfg.idx, S.st.cfg.idxHead, S.st.cfg.id, S.st.cfg.disp])).toEqual([
+      [0, 1],
+      ['Chapter', 'No'],
+      0,
+      [],
+    ]);
+    // 再読み込みしても残る
+    await app.reload();
+    await app.openBook('索引');
+    await expect(index(0)).toHaveText('2 - 15');
   });
 
   test('英文が1文もないときは「反映する」を出さず、列の確認を案内する', async ({ app }) => {
@@ -169,6 +201,77 @@ test('取り込み直し：IDが同じで英文も同じ文は分割と展開を
   await expect(app.page.locator('#undo')).toBeDisabled();
   await app.backToList();
   await expect(app.row('取り込み直し')).toContainText('3文');
+});
+
+test.describe('インデックスでの照合（取り込み直し）', () => {
+  /** 取り込み設定を開き、貼り付けて読み込む（反映はしない） */
+  async function reimport(app: App, text: string) {
+    await app.page.locator('#settings-button').click();
+    await app.page.locator('#open-import-settings').click();
+    await app.page.locator('#import-text').fill(text);
+    await app.page.locator('#import-columns .index-column[value="0"]').check();
+    await app.page.locator('#import-read').click();
+  }
+
+  test('複数のインデックスの組で照合する（並びが変わっても、分割は同じ文に付いていく）', async ({ app }) => {
+    const rows = ['Ch\tNo\tEnglish', '1\t1\tFirst sentence is right here.', '1\t2\tSecond sentence is right here.'];
+    await paste(app, rows.join('\n'), '組で照合');
+    await app.page.locator('#import-columns .index-column[value="0"]').check();
+    await app.page.locator('#import-read').click();
+    await app.page.locator('#import-apply').click();
+    await app.expand(1);
+    await app.split(1, 2);
+    await reimport(app, [rows[0], rows[2], rows[1]].join('\n'));
+    await expect(app.page.locator('#import-summary')).toHaveText(
+      '2文を読み込みます（新規0・変更0（状態を破棄）・削除0・維持2）',
+    );
+    await app.page.locator('#import-apply').click();
+    expect(await app.state(0)).toMatchObject({
+      t: 'Second sentence is right here.',
+      b: [
+        [0, 2, 0],
+        [2, 5, 1],
+      ],
+    });
+    expect(await app.state(1)).toMatchObject({ t: 'First sentence is right here.', b: [[0, 5, 0]] });
+  });
+
+  test('インデックスが重なっていても（章だけ など）、出てくる順に対応させる', async ({ app }) => {
+    const head = 'Chapter\tEnglish';
+    await paste(
+      app,
+      [
+        head,
+        '1\tFirst sentence is right here.',
+        '1\tSecond sentence is right here.',
+        '2\tThird sentence is right here.',
+      ].join('\n'),
+      '章だけ',
+    );
+    await app.page.locator('#import-columns .index-column[value="0"]').check();
+    await app.page.locator('#import-read').click();
+    await app.page.locator('#import-apply').click();
+    for (const i of [0, 1, 2]) {
+      await app.expand(i);
+      await app.split(i, 2);
+    }
+    await reimport(
+      app,
+      [
+        head,
+        '1\tFirst sentence is right here.',
+        '1\tThe second sentence has changed.',
+        '2\tThird sentence is right here.',
+      ].join('\n'),
+    );
+    await expect(app.page.locator('#import-summary')).toHaveText(
+      '3文を読み込みます（新規0・変更1（状態を破棄）・削除0・維持2）',
+    );
+    await app.page.locator('#import-apply').click();
+    expect((await app.blocks(0)).length).toBe(2);
+    expect((await app.blocks(1)).length).toBe(1);
+    expect((await app.blocks(2)).length).toBe(2);
+  });
 });
 
 test('取り込み画面を閉じると、読み込み途中の内容は残らない', async ({ app }) => {
