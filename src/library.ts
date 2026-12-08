@@ -87,6 +87,7 @@ export function afterItemsChanged() {
     if (book) $('#book-title').textContent = book.name;
   }
 }
+/** 一覧の画面に案内を出し、しばらくしたら消す */
 export function showTopNote(message: string) {
   clearTimeout(ST.topNoteTimer);
   $('#library-note').textContent = message;
@@ -97,7 +98,9 @@ export function showTopNote(message: string) {
 
 // ---- 一覧の項目とフォルダのたどり方 ----
 
+/** IDで一覧の項目を探す（削除の印が付いたものも見つかる） */
 export const findItem = (id: string | null | undefined) => ST.items.find(b => b.id === id);
+/** 項目の入っているフォルダ（p がない古いデータは、ルートにあるものとして扱う） */
 export const parentOf = (b: Entry) => b.p || ROOT;
 /** フォルダの中の項目（削除済みを除く） */
 export const childrenOf = (folder: string) => ST.items.filter(b => !b.del && b.id !== ROOT && parentOf(b) === folder);
@@ -105,7 +108,7 @@ export const childrenOf = (folder: string) => ST.items.filter(b => !b.del && b.i
 export const lastReadOf = (b: Entry, depth = 0): number =>
   b.k !== 'f'
     ? b.rd || b.cd || 0
-    : depth > 40
+    : depth > 40 // 壊れたデータで親が循環していても、たどり続けないように
       ? b.cd || 0
       : Math.max(b.cd || 0, ...childrenOf(b.id).map(x => lastReadOf(x, depth + 1)));
 /** 親が存在しない、削除済み、または循環しているものを、ルートへ戻す（2台で別々に移動したときの対策） */
@@ -122,7 +125,7 @@ export function repairParents() {
     }
     if (!e || depth >= MAX_DEPTH) {
       b.p = ROOT;
-      b.ts = now;
+      b.ts = now; // 直したことをほかの端末にも伝える（時刻の新しいほうが採用されるため）
     }
   }
 }
@@ -134,6 +137,7 @@ const COMPARE: Record<SortMode, (x: Entry, y: Entry) => number> = {
 };
 /** フォルダの並び順（設定がなければ、最後に読んだ順） */
 const sortModeOf = (folder: string): SortMode => findItem(folder)?.so || 'read';
+/** フォルダの中の項目を、そのフォルダの並び順で並べる */
 export function sortedChildren(folder: string) {
   return childrenOf(folder).sort(COMPARE[sortModeOf(folder)] || (() => 0));
 }
@@ -217,7 +221,7 @@ export function renderList() {
   $('#items').innerHTML = items.length
     ? items
         .map(b => {
-          const label = (b.k === 'f' ? '▸ ' : '') + escapeHtml(b.name);
+          const label = (b.k === 'f' ? '▸ ' : '') + escapeHtml(b.name); // フォルダには ▸ を付けて見分ける
           if (ST.sorting) return sortingRowHtml(b, label);
           if (ST.renaming === b.id) return renamingRowHtml(b);
           if (ST.moving === b.id) return movingRowHtml(b);
@@ -231,7 +235,7 @@ export function renderList() {
 export function moveInOrder(id: string, step: number) {
   const items = sortedChildren(ST.curFolder),
     now = Date.now();
-  // いまの並びどおりに、順番の番号を振り直す
+  // いまの並びどおりに、順番の番号を振り直す（番号のない古い項目や、ほかの端末で加えた項目があっても、隣どうしを入れ替えられるように）
   items.forEach((b, k) => {
     if (b.ord !== k) {
       b.ord = k;
@@ -250,14 +254,19 @@ export function moveInOrder(id: string, step: number) {
 
 // ---- 本を開く・閉じる、削除 ----
 
+/**
+ * 本を開く：この端末の保存データを読み、同期中なら同期先の見張りを始めて、本の画面を出す。
+ * 同期先を読み終わるまで（bookReady になるまで）は送らない
+ */
 export function openBook(id: string) {
   ST.renaming = null;
   ST.moving = null;
-  if (ST.curBook) saveBook();
+  if (ST.curBook) saveBook(); // 別の本から直接開いたとき（取り込み直後など）は、前の本を保存してから
   ST.unwatchBook?.();
   ST.unwatchBook = null;
   ST.curBook = id;
   loadBook(id);
+  // 戻す・やり直す履歴は、本ごと（ほかの本の操作を戻さないように）
   ST.undoStack = [];
   ST.redoStack = [];
   ST.bookSent = '';
@@ -267,7 +276,7 @@ export function openBook(id: string) {
   else setSyncStatus('この端末のみ');
   const item = findItem(id);
   if (item) {
-    item.rd = Date.now();
+    item.rd = Date.now(); // 「最後に読んだ順」の並びのため
     saveItems();
   }
   $('#book-title').textContent = item ? item.name : '';
@@ -276,7 +285,7 @@ export function openBook(id: string) {
   $('#toolbar').hidden = false;
   render();
   scrollTo(0, 0);
-  setTimeout(scrollToLastRead, 100);
+  setTimeout(scrollToLastRead, 100); // 描き終わってから、前回の続きへ移動する
   pushLayer('book');
 }
 /** 本のデータを、この端末と同期先から消す（同期先のファイルを消せたら、片付けの印を付ける） */
@@ -368,6 +377,7 @@ export function boot() {
       } catch (e) {}
       items = [{ id: 'main', name: '取り込んだリーディングリスト', n: old.S.length, ts: now }];
     } else {
+      // 初めて使うとき：操作を試せるサンプルを1冊用意する
       loadSample();
       ST.curBook = 'sample';
       saveBook();
@@ -377,6 +387,7 @@ export function boot() {
     }
   }
   ST.items = items;
+  // 作った日付（cd）のない古いデータは、更新時刻で代わりにする（「取り込み日付順」で並べるため）
   for (const b of ST.items) if (b.cd == null) b.cd = b.ts || 0;
   repairParents();
   saveItems();
@@ -467,6 +478,7 @@ const ROW_ACTIONS: [string, (id: string, button: HTMLElement) => void][] = [
   ['data-move-down', id => moveInOrder(id, 1)],
   ['data-delete', (_, button) => onDeleteButton(button)],
 ];
+/** 一覧の画面の操作の受け付けを登録する */
 export function init() {
   $('#items').onclick = e => {
     for (const [attr, action] of ROW_ACTIONS) {

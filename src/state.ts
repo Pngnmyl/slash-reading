@@ -146,6 +146,7 @@ export interface State {
   /** 削除済みの本のDriveファイルの片付けを、この回の起動で済ませた */
   cleanedUp: boolean;
 }
+/** 取り込みの設定の初期値（英文は1列目、IDの列なし、表示用の列なし） */
 const emptyCfg = (): Cfg => ({ en: 0, id: -1, disp: [], head: [] });
 export const ST: State = {
   curBook: null,
@@ -184,7 +185,7 @@ export const ST: State = {
   onToken: null,
   onTokenError: null,
   tokenRequest: null,
-  loginTimeout: 180000,
+  loginTimeout: 180000, // 3分（ログイン窓で、アカウントを選んだり2段階認証をしたりする時間）
   syncOn: false,
   syncWasOn: null,
   syncWanted: false,
@@ -261,6 +262,7 @@ export function showSaveFailure() {
   if (failed) $('#book-message').textContent = message;
   else updateFindUi();
 }
+/** この端末への保存に失敗したことを記録して、知らせる */
 export function markSaveFailed(what: 'items' | 'book') {
   if (what === 'items') ST.itemsSaveFailed = true;
   else ST.bookSaveFailed = true;
@@ -275,6 +277,7 @@ export function saveBook() {
         LU: ST.importedAt,
         LS: ST.lastSentence,
         LT: ST.lastSentenceAt,
+        // 保存データの項目名は、古い版と同じ短い名前のまま（types.ts の SavedBook）
         S: ST.sentences.map(
           (x): SavedSentence => ({
             t: x.text,
@@ -335,6 +338,7 @@ export const SAMPLE_JA = [
   '図書館から先週借りた本は、思っていたよりずっとおもしろいことがわかった。',
   '彼女は、駅に着いたらすぐに私に電話すると言った。',
 ];
+/** サンプルの本を、開いている本として用意する（和訳の列付き。取り込み時刻 0 は「サンプル」の印にもなる） */
 export function loadSample() {
   ST.sentences = SAMPLE_EN.map((t, i) => makeSentence({ t, x: [SAMPLE_JA[i]] }));
   ST.cfg = { en: 0, id: -1, disp: [0], head: ['和訳'] };

@@ -32,6 +32,7 @@ export function markLastRead(i: number) {
   ST.lastSentence = i;
   ST.lastSentenceAt = Date.now();
 }
+/** 最後に読んだ文が画面の上に来るように動かす（本を開いたとき、続きから読めるように） */
 export function scrollToLastRead() {
   const el = document.querySelectorAll('.sentence')[ST.lastSentence];
   if (ST.lastSentenceAt && el) el.scrollIntoView({ block: 'start' });
@@ -46,12 +47,14 @@ export function editBlocks(s: number, change: () => void) {
   const x = ST.sentences[s],
     before = JSON.stringify(x.blocks);
   change();
+  // 動かした結果、直前より2段以上深くなったブロックがあれば直す（ガイド線がつながらなくなるため）
   limitDepths(x.blocks);
   const after = JSON.stringify(x.blocks);
   if (before !== after) {
     ST.undoStack.push([{ index: s, text: x.text, before, after }]);
     if (ST.undoStack.length > UNDO_LIMIT) ST.undoStack.shift();
     ST.redoStack = [];
+    // ほかの端末・タブと合わせるとき、この時刻の新しいほうを採用する
     x.blocksAt = Date.now();
   }
   renderSentences([s]);
@@ -62,9 +65,11 @@ export function applyHistory(entry: UndoEntry, from: 'before' | 'after', to: 'be
     changed: number[] = [];
   for (const c of entry) {
     const x = ST.sentences[c.index];
+    // 取り込み直しで文が入れ替わった、またはほかの端末・タブが先に変えた文は、触らない（相手の変更を消さないため）
     if (!x || x.text !== c.text || JSON.stringify(x.blocks) !== c[from]) continue;
     x.blocks = JSON.parse(c[to]);
     x.blocksAt = now;
+    // 戻した結果が見えるように、英文の表示に戻して展開する
     x.page = 0;
     if (!x.open) {
       x.open = true;
@@ -74,6 +79,7 @@ export function applyHistory(entry: UndoEntry, from: 'before' | 'after', to: 'be
   }
   return changed;
 }
+/** 元に戻す（戻せなかった操作は、やり直しの履歴に積まない） */
 export function undo() {
   const entry = ST.undoStack.pop();
   if (!entry) return;
@@ -82,6 +88,7 @@ export function undo() {
   else showNote('ほかの端末で変更されたため、戻せませんでした');
   renderSentences(changed);
 }
+/** やり直す */
 export function redo() {
   const entry = ST.redoStack.pop();
   if (!entry) return;
@@ -95,6 +102,7 @@ export function showNote(message: string) {
   clearTimeout(ST.noteTimer);
   $('#book-message').textContent = message;
   ST.noteTimer = setTimeout(() => {
+    // 保存に失敗しているあいだは、その警告を出したままにする
     if (!(ST.bookSaveFailed || ST.itemsSaveFailed)) updateFindUi();
   }, NOTE_MS);
 }
@@ -111,7 +119,7 @@ export const pageButton = (i: number, step: number) => {
 /** ページめくり中の文（x.page が1以上）の、列の内容 */
 export const columnHtml = (x: Sentence) => {
   const i = ST.sentences.indexOf(x),
-    page = x.page!,
+    page = x.page!, // 0 は英文、1 からが表示用の列
     heading = ST.cfg.head[page - 1] || '列' + page;
   return (
     `<div class="column-heading">${escapeHtml(heading)}　${page + 1} / ${x.columns.length + 1}</div>` +
@@ -136,6 +144,10 @@ const blocksHtml = (x: Sentence, i: number) =>
 const flatHtml = (x: Sentence) =>
   `<p class="flat">${x.words.map((w, j) => (settings.findMode ? wordHtml(w, j) : escapeHtml(w))).join(' ')}</p>`;
 
+/**
+ * 1文のHTML：⊕/⊖ のボタン、本文（折りたたみ＝1行の英文、展開＝ブロックの並び、ページめくり中＝列の内容）、ページめくりのボタン。
+ * 文字はすべて escapeHtml を通す（取り込んだ表にタグが入っていても、実行されないように）
+ */
 export const sentenceHtml = (x: Sentence, i: number) => {
   const cls =
     'sentence' +
@@ -151,9 +163,14 @@ export const sentenceHtml = (x: Sentence, i: number) => {
     '</article>'
   );
 };
+/** 単語の辞書（Oxford Learner's Dictionaries）の検索URL。前後の記号は除き、小文字にする */
 export const dictionaryUrl = (word: string) =>
   'https://www.oxfordlearnersdictionaries.com/search/english/?q=' +
   encodeURIComponent(word.replace(/[^A-Za-z'’-]/g, '').toLowerCase());
+/**
+ * 1単語のHTML。data-word は文の中での単語の番号（タップした位置で分割するのに使う）。
+ * 検索モードでは辞書へのリンク（別のタブで開き、開いた先からこのページを操作させない）
+ */
 export const wordHtml = (word: string, i: number) =>
   settings.findMode
     ? `<a class="word" href="${dictionaryUrl(word)}" target="_blank" rel="noopener noreferrer" data-word="${i}">${escapeHtml(word)}</a>`
@@ -167,7 +184,9 @@ export function applyDepths(root: ParentNode) {
 }
 /** すべての文を描き直す */
 export function render() {
+  // 押している途中のブロックは描き直すと消えるので、押していることを取りやめる（ドラッグ中なら呼ぶ側が待つ）
   if (ST.press && !ST.press.dragging) cancelPress();
+  // 折りたたんだ文は、次に開いたとき英文から見せる
   ST.sentences.forEach(x => {
     if (!x.open) x.page = 0;
   });
@@ -186,6 +205,7 @@ function focusTarget(active: HTMLElement) {
 export function renderSentences(indexes: number[]) {
   indexes = [...new Set(indexes)].filter(i => ST.sentences[i]);
   if (indexes.length > PARTIAL_RENDER_LIMIT || listEl.children.length !== ST.sentences.length) return render();
+  // 1文ずつ作り直して差し替える（全体を描き直すと、長い本では遅く、スクロール位置やフォーカスも失われるため）
   const rendered = indexes.map(i => {
     const x = ST.sentences[i],
       old = listEl.children[i],
@@ -224,6 +244,7 @@ export function afterRender(rendered?: HTMLElement[]) {
   saveBook();
   schedulePush();
 }
+/** 検索ボタンの押された状態と、検索モードの案内を、いまの設定に合わせる */
 export function updateFindUi() {
   $('#find').setAttribute('aria-pressed', String(settings.findMode));
   $('#book-message').textContent = settings.findMode ? '単語をタップすると、辞書で検索します' : '';
@@ -244,6 +265,7 @@ export function fitGuides(sentences?: HTMLElement[]) {
         const r = e.getBoundingClientRect();
         return r.top + r.height / 2 - top;
       };
+    // 63px：先頭のブロックの中心がこれより上なら、⊖ ボタンと同じ行にある（線の引き方を変える）
     measured.push([sn, blocks[0], middle(blocks[blocks.length - 1]), middle(blocks[0]) <= 63]);
   });
   measured.forEach(([sn, first, guide, near]) => {
@@ -253,6 +275,7 @@ export function fitGuides(sentences?: HTMLElement[]) {
 }
 /** 指を離すまで描き直しを待つ（最長約6秒）。ドラッグ中に同期が届いても、動かしているブロックが消えないように */
 export function renderWhenIdle(tries = 0) {
+  // 400ミリ秒ごとに15回まで待つ。それでも離さなければ描き直す（同期の内容を表示しないままにしないため）
   if (ST.press && tries < 15) setTimeout(() => renderWhenIdle(tries + 1), 400);
   else render();
 }
@@ -262,13 +285,16 @@ export function renderWhenIdle(tries = 0) {
 /** 効果音。再生部品がOSに止められていたら（アプリが裏に回った、着信があった など）、再開してから鳴らす */
 export function playSound() {
   try {
+    // 再生部品は、利用者の操作（タップ）の中で作る必要があるため、初めて鳴らすときに作る
     ST.audio = ST.audio || new AudioContext();
     if (ST.audio.state !== 'running') {
       ST.audio.resume().then(beep, () => {});
       return;
     }
     beep();
-  } catch (e) {}
+  } catch (e) {
+    // 音が出せない環境でも、分割の操作は続ける
+  }
 }
 /** 紙を切るような短い音（雑音を帯域フィルターに通して、すぐ消える音にする） */
 export function beep() {
@@ -279,6 +305,7 @@ export function beep() {
       length = ac.sampleRate * SECONDS,
       buffer = ac.createBuffer(1, length, ac.sampleRate),
       samples = buffer.getChannelData(0);
+    // だんだん小さくなる雑音
     for (let i = 0; i < length; i++) samples[i] = (Math.random() * 2 - 1) * (1 - i / length);
     const source = ac.createBufferSource(),
       filter = ac.createBiquadFilter(),
@@ -286,6 +313,7 @@ export function beep() {
     source.buffer = buffer;
     filter.type = 'bandpass';
     filter.Q.value = 1.2;
+    // 高い音から低い音へ素早く下げると、紙を切る「シュッ」という音に聞こえる
     filter.frequency.setValueAtTime(7000, now);
     filter.frequency.exponentialRampToValueAtTime(1800, now + SECONDS);
     gain.gain.setValueAtTime(0.5, now);
@@ -297,7 +325,8 @@ export function beep() {
 /** 切った位置に縦線を一瞬出し、新しいブロックを動きで見せる */
 export function showCutEffect(rect: DOMRect, s: number, k: number) {
   const line = document.createElement('i');
-  line.className = 'cut';
+  line.className = 'cut-line';
+  // 位置と高さは切った単語に合わせる（CSPで禁止しているのはHTMLのstyle属性で、JSから指定するのはかまわない）
   line.style.cssText = `left:${rect.left - 2}px;top:${rect.top - 8}px;height:${rect.height + 16}px`;
   document.body.append(line);
   setTimeout(() => line.remove(), 500);
@@ -311,7 +340,7 @@ export function splitAt(s: number, k: number, i: number, el: Element) {
   const b = ST.sentences[s].blocks[k];
   if (settings.findMode) return;
   if (i <= b.s) return; // ブロックの先頭の単語では分けない
-  const rect = el.getBoundingClientRect();
+  const rect = el.getBoundingClientRect(); // 描き直す前に、効果を出す位置を測っておく
   markLastRead(s);
   editBlocks(s, () => ST.sentences[s].blocks.splice(k, 1, { s: b.s, e: i, d: b.d }, { s: i, e: b.e, d: b.d + 1 }));
   if (settings.effect) showCutEffect(rect, s, k + 1);
@@ -337,10 +366,14 @@ function startDrag(press: Press) {
     press.el.setPointerCapture(press.pointerId);
   } catch (e) {}
 }
+/**
+ * ブロックを押したとき：押した位置と単語を記録する。このあとの動きで、タップ（分割）・ドラッグ・スクロールを見分ける
+ * （クリックではなく pointer の操作で受けるのは、タッチとマウスを同じ処理で扱い、長押しも判定するため）
+ */
 function onPointerDown(e: PointerEvent) {
   if (ST.press) cancelPress();
   const el = (e.target as Element).closest<HTMLElement>('.block');
-  if (!el || e.button > 0) return;
+  if (!el || e.button > 0) return; // 右クリックなどは無視
   const press: Press = (ST.press = {
     el,
     sentence: +el.dataset.sentence!,
@@ -361,6 +394,7 @@ function onPointerDown(e: PointerEvent) {
     navigator.vibrate?.(12);
   }, LONG_PRESS_MS);
 }
+/** 押したまま動かしたとき：ドラッグを始めるか、スクロールと見なして取りやめる。ドラッグ中は、動かした先に応じて深さ・再結合を決める */
 function onPointerMove(e: PointerEvent) {
   const press = ST.press;
   if (!press) return;
@@ -380,17 +414,20 @@ function onPointerMove(e: PointerEvent) {
     prevEl = listEl.querySelector(`[data-sentence="${press.sentence}"][data-block="${press.block - 1}"]`);
   // 同期などで文が変わり、動かしているブロックがなくなった
   if (!cur || !prev || !prevEl) return cancelPress();
+  // 直前のブロックの上に重ねていれば再結合。そうでなければ、横に動かした量で深さを変える
   const r = prevEl.getBoundingClientRect();
   press.merging = e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
   let direction = dx <= -DEPTH_STEP_PX ? -1 : dx >= DEPTH_STEP_PX ? 1 : 0;
   const depth = cur.d + direction;
   if (depth < 0 || depth > prev.d + 1) direction = 0; // 浅すぎ・深すぎ（直前より2段以上深い）は動かさない
   press.direction = press.merging ? 0 : direction;
+  // 指に付いてくるように動かし、離したら何が起きるかを表示する（data-hint の文字はCSSで出す）
   press.el.style.transform = `translate(${dx}px,${dy}px)`;
   const hint = press.merging ? '再結合' : press.direction < 0 ? '下へ' : press.direction > 0 ? 'インデント' : '';
   if (hint) press.el.dataset.hint = hint;
   else delete press.el.dataset.hint;
 }
+/** 指を離したとき：動かしていなければタップ（その単語の前で分割）、ドラッグしていれば再結合か深さの変更 */
 function onPointerUp() {
   const press = ST.press;
   if (!press) return;
@@ -404,6 +441,7 @@ function onPointerUp() {
   if (press.merging)
     editBlocks(s, () => {
       const b = ST.sentences[s].blocks;
+      // 2つのブロックを1つにする（深さは前のブロックに合わせる）
       b.splice(k - 1, 2, { s: b[k - 1].s, e: b[k].e, d: b[k - 1].d });
     });
   else if (press.direction)
@@ -413,11 +451,12 @@ function onPointerUp() {
         base = b[k].d;
       for (let j = k; j < b.length && (j === k || b[j].d > base); j++) b[j].d += press.direction;
     });
-  else renderSentences([s]);
+  else renderSentences([s]); // 何も変わらないときも、浮かせたブロックを元の位置に戻す
 }
 
 // ---- 設定（この端末のブラウザにだけ保存し、同期はしない） ----
 
+/** 設定を保存する（保存データの項目名は、古い版との互換のため短いまま） */
 export function saveSettings() {
   const saved: SavedSettings = {
     snd: settings.sound,
@@ -429,10 +468,12 @@ export function saveSettings() {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(saved));
   } catch (e) {}
 }
+/** インデント1段の幅を変える（CSSの変数 --indent で、すべてのブロックの位置が変わる） */
 export function setIndent(px: number) {
   settings.indent = px;
   document.documentElement.style.setProperty('--indent', px + 'px');
 }
+/** 文字の大きさを変える（CSSの変数 --font-size） */
 export function setFontSize(px: number) {
   settings.fontSize = px;
   document.documentElement.style.setProperty('--font-size', px + 'px');
@@ -442,6 +483,7 @@ export function applySettings(saved: SavedSettings | null | undefined) {
   const o: SavedSettings = saved && typeof saved === 'object' ? saved : {};
   const inRange = (v: unknown, min: number, max: number, fallback: number) =>
     Number.isFinite(+(v as number)) && v !== null && v !== '' ? Math.min(max, Math.max(min, +(v as number))) : fallback;
+  // 効果音と効果は、明示的に切っていない限りオン（初めて使うときと、古い版の保存データのため）
   settings.sound = o.snd !== false;
   settings.effect = o.fx !== false;
   setIndent(inRange(o.ind, 12, 48, 24));
@@ -451,6 +493,7 @@ export function applySettings(saved: SavedSettings | null | undefined) {
   $('#setting-indent').value = String(settings.indent);
   $('#setting-font-size').value = String(settings.fontSize);
 }
+/** 保存された設定を読み込んで当てはめる（読めなければ既定値） */
 function loadSettings() {
   let saved = null;
   try {
@@ -461,6 +504,10 @@ function loadSettings() {
 
 // ---- 画面の操作の受け付け（main.js から1回だけ呼ぶ） ----
 
+/**
+ * 文の並びの中のボタン（ページめくり・元の英文に戻る・⊕/⊖・辞書へのリンク）。
+ * 文は何度も描き直すので、ボタンごとではなく、並び全体で1つの受け付けにしている
+ */
 function onListClick(e: MouseEvent) {
   const target = e.target as Element;
   const pager = target.closest<HTMLButtonElement>('.page-button,.back-to-english');
@@ -486,6 +533,7 @@ function onListClick(e: MouseEvent) {
   // 検索モードで単語（辞書へのリンク）を押したら、検索モードを終える
   if (settings.findMode && target.closest('a.word')) {
     settings.findMode = false;
+    // リンクを開く処理が終わってから描き直す（先に描き直すと、押したリンクが消えて辞書が開かない）
     setTimeout(() => {
       updateFindUi();
       render();
@@ -505,6 +553,7 @@ function onKeyDown(e: KeyboardEvent) {
     redo();
   }
 }
+/** 設定の画面：開く・閉じる（「戻る」でも閉じられるよう履歴に記録）と、各設定の変更 */
 function initSettingsPanel() {
   const panel = $('#settings'),
     button = $('#settings-button');
@@ -545,11 +594,13 @@ function initSettingsPanel() {
     fitGuides();
   };
 }
+/** 本の画面の操作の受け付けを登録する */
 export function init() {
   listEl.addEventListener('click', onListClick);
   listEl.addEventListener('pointerdown', onPointerDown);
   listEl.addEventListener('pointermove', onPointerMove);
   listEl.addEventListener('pointerup', onPointerUp);
+  // ブラウザが操作を横取りした（スクロールを始めた など）・ほかのアプリに切り替えた：ドラッグをやめて元に戻す
   listEl.addEventListener('pointercancel', () => cancelPress(true));
   listEl.addEventListener('lostpointercapture', () => {
     if (ST.press?.dragging) cancelPress();
@@ -575,6 +626,7 @@ export function init() {
     render();
   };
   initSettingsPanel();
+  // 画面の幅が変わると、英文の折り返しが変わり、ガイド線の長さも変わる
   addEventListener('resize', () => fitGuides());
   document.addEventListener('keydown', onKeyDown);
 }

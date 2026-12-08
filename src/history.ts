@@ -12,12 +12,15 @@ export const openLayers: Layer[] = [];
 /** ページを読み込んだ回ごとの印。再読み込みの前に記録した履歴は、この印が違うので見分けて飛ばす */
 export const RUN_ID = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 
+/** 画面を開いたことを履歴に記録する（「戻る」で、この画面を閉じられるように） */
 export function pushLayer(layer: Layer) {
   openLayers.push(layer);
+  // slr：この履歴の時点で開いていた画面の数（「戻る」で戻った先の数まで、上の画面を閉じる）
   try {
     history.pushState({ slr: openLayers.length, run: RUN_ID }, '');
   } catch (e) {}
 }
+/** その画面がいま開いているか（ボタンで閉じた画面は、履歴に残っていても開いていない） */
 export function isLayerOpen(layer: Layer): boolean {
   switch (layer) {
     case 'import':
@@ -30,6 +33,7 @@ export function isLayerOpen(layer: Layer): boolean {
       return ST.curFolder !== ROOT;
   }
 }
+/** その画面を閉じる（フォルダは1つ上の階層へ） */
 export function closeLayer(layer: Layer) {
   switch (layer) {
     case 'import':

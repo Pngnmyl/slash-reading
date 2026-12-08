@@ -1,3 +1,8 @@
+/* 見た目の設定（スラッシュリーディング・ツリー）
+   色は変数にまとめ、暗い表示（ダークモード）では変数だけを入れ替える。
+   インデント幅・文字の大きさ・ガイド線の長さ・ブロックの深さは、JSが変数（--indent など）で指定する */
+
+/* ---- 色と、画面の端（ノッチ・ホームバー）の余白 ---- */
 :root {
   --bg: #eef1f0;
   --ink: #17252e;
@@ -5,12 +10,13 @@
   --line: #b9c4c8;
   --card: #fff;
   --accent: #1b6e8c;
-  --cut: #c73a2f;
+  --cut: #c73a2f; /* 分割の効果とドラッグ中のヒントの色 */
   color-scheme: light;
   box-sizing: border-box;
   padding-top: env(safe-area-inset-top, 0px);
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
+/* 端末がダークモードなら暗い色に（data-theme で明示的に切り替えることもできる） */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --bg: #13191c;
@@ -42,7 +48,7 @@ html {
 body {
   margin: 0 auto;
   max-width: 720px;
-  padding: 20px 16px 120px;
+  padding: 20px 16px 120px; /* 下は、画面の下に固定したツールバーに隠れない分 */
   background: var(--bg);
   color: var(--ink);
   font:
@@ -68,6 +74,7 @@ h1 {
   font-size: 13px;
   font-weight: 600;
 }
+/* ---- 本の画面：文とブロック ---- */
 .sentence {
   position: relative;
   display: flex;
@@ -103,6 +110,7 @@ h1 {
 }
 .block {
   position: relative;
+  /* 深さ（--depth、JSが data-depth から指定）× インデント幅だけ右へずらす */
   margin-left: calc(var(--depth, 0) * var(--indent, 24px));
   display: block;
   width: fit-content;
@@ -112,13 +120,14 @@ h1 {
   background: var(--card);
   border: 1.5px solid var(--line);
   border-radius: 6px;
-  touch-action: pan-y;
-  -webkit-user-select: none;
+  touch-action: pan-y; /* 縦のスクロールはブラウザに任せ、横の動きはドラッグとして受け取る */
+  -webkit-user-select: none; /* 長押しで文字が選択されないように（長押しはドラッグの開始） */
   user-select: none;
 }
 .block:first-child {
   margin-top: 0;
 }
+/* 左の縦のガイド線から、各ブロックへ伸びる横線 */
 .block::before {
   content: "";
   position: absolute;
@@ -127,10 +136,12 @@ h1 {
   top: 50%;
   border-top: 1.5px solid var(--accent);
 }
+/* 先頭のブロックが ⊖ ボタンと同じ行にあるときは、短い線でボタンとつなぐ（JSが near を付ける） */
 .block.near::before {
   left: -10px;
   width: 10px;
 }
+/* 展開した文の左の縦のガイド線。長さ（--guide-length）は、最後のブロックの中ほどまで（JSが測って指定する） */
 .sentence.open::after {
   content: "";
   position: absolute;
@@ -139,12 +150,14 @@ h1 {
   height: calc(var(--guide-length, 0px) - 57px);
   border-left: 1.5px solid var(--accent);
 }
+/* ページめくり中（和訳などの列を表示中）は、ブロックがないのでガイド線を出さない */
 .sentence.paging::after {
   display: none;
 }
 #toolbar[hidden] {
   display: none;
 }
+/* ---- 一覧の画面 ---- */
 #items {
   display: grid;
   gap: 10px;
@@ -212,6 +225,7 @@ h1 {
 #folder-path {
   margin: 8px 0;
 }
+/* 最後に読んだ文の ⊕/⊖ を目立たせる（続きから読めるように） */
 .sentence.last-read .toggle {
   border: 2px solid var(--accent);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent);
@@ -245,6 +259,7 @@ h1 {
   min-height: 36px;
   margin-right: 8px;
 }
+/* ---- ページめくり（和訳などの表示用の列） ---- */
 .page-button {
   position: absolute;
   top: 14px;
@@ -303,6 +318,7 @@ h1 {
     sans-serif;
   cursor: pointer;
 }
+/* ---- 単語（タップした位置で分割する。検索モードでは辞書へのリンク） ---- */
 .word {
   padding: 3px 1px;
   border-radius: 3px;
@@ -316,11 +332,14 @@ a.word {
   text-decoration: underline dotted var(--accent);
   -webkit-touch-callout: none;
 }
+/* ---- ドラッグと分割の効果 ---- */
+/* ドラッグ中のブロック：浮き上がって見せる */
 .lifted {
   z-index: 5;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
   border-color: var(--accent);
 }
+/* 離したら何が起きるか（再結合・インデント・下へ）を、ブロックの右上に表示する（文字はJSが data-hint に入れる） */
 .lifted[data-hint]::after {
   content: attr(data-hint);
   position: absolute;
@@ -334,6 +353,7 @@ a.word {
     600 12px/20px system-ui,
     sans-serif;
 }
+/* 分割でできた新しいブロックが、切った位置からすべり出るように見せる */
 .appearing {
   animation: in 0.3s ease-out;
 }
@@ -347,6 +367,7 @@ a.word {
     transform: none;
   }
 }
+/* 切った位置に一瞬出る赤い線（位置と高さはJSが指定し、0.5秒後に消す） */
 .cut-line {
   position: fixed;
   width: 3px;
@@ -354,7 +375,7 @@ a.word {
   background: var(--cut);
   box-shadow: 0 0 8px var(--cut);
   transform-origin: top;
-  pointer-events: none;
+  pointer-events: none; /* 線の下のブロックを押せるように */
   animation: cut 0.35s ease-out forwards;
   z-index: 9;
 }
@@ -371,12 +392,14 @@ a.word {
     opacity: 0;
   }
 }
+/* 端末で「視差効果を減らす」を選んでいる人には、動きを出さない */
 @media (prefers-reduced-motion: reduce) {
   .cut-line,
   .appearing {
     animation: none;
   }
 }
+/* ---- 画面の下に固定したツールバー（一覧・戻す・進む・検索・設定） ---- */
 #toolbar {
   position: fixed;
   left: 0;
@@ -386,7 +409,7 @@ a.word {
   display: flex;
   justify-content: center;
   gap: 8px;
-  padding: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px));
+  padding: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px)); /* iPhoneのホームバーに重ならないように */
   background: var(--card);
   border-top: 1px solid var(--line);
 }
@@ -394,7 +417,7 @@ a.word {
   min-width: 0;
   flex: 1 1 0;
   max-width: 110px;
-  min-height: 44px;
+  min-height: 44px; /* 指で押しやすい大きさ（44px 以上） */
   padding: 0 6px;
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -414,10 +437,12 @@ a.word {
   color: var(--card);
   font-weight: 600;
 }
+/* キーボードで操作しているときだけ、選んでいる部品に枠を出す */
 :focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+/* ---- 設定の画面（ツールバーの上に開く） ---- */
 #settings {
   position: fixed;
   left: 50%;
@@ -441,6 +466,7 @@ a.word {
   gap: 12px;
   padding: 6px 0;
 }
+/* ---- 取り込みの画面（画面全体に重ねて開く） ---- */
 #import {
   position: fixed;
   inset: 0;

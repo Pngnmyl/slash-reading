@@ -237,6 +237,33 @@ test('設定の外を押すと、設定が閉じる', async ({ app }) => {
   await expect(app.page.locator('#settings-button')).toHaveAttribute('aria-expanded', 'false');
 });
 
+test('分割の効果：切った位置に赤い線が一瞬出て、新しいブロックが動きで現れる。オフにすると出ない', async ({ app }) => {
+  await app.openBook(SAMPLE);
+  await app.expand(0);
+  // 線は0.5秒で消えるので、出た瞬間の形を記録する
+  await app.page.evaluate(() => {
+    const w = window as unknown as { __cut: string[] };
+    w.__cut = [];
+    new MutationObserver(list => {
+      for (const m of list)
+        for (const n of m.addedNodes)
+          if (n instanceof HTMLElement && n.tagName === 'I') {
+            const st = getComputedStyle(n);
+            w.__cut.push(n.className + ' ' + st.position + ' ' + st.width);
+          }
+    }).observe(document.body, { childList: true });
+  });
+  const cuts = () => app.page.evaluate(() => (window as unknown as { __cut: string[] }).__cut);
+  await app.split(0, 3);
+  expect(await cuts()).toEqual(['cut-line fixed 3px']);
+  await expect(app.block(0, 1)).toHaveClass(/\bappearing\b/);
+  await app.page.locator('#settings-button').click();
+  await app.page.locator('#setting-effect').uncheck();
+  await app.page.locator('#settings-button').click();
+  await app.split(0, 6);
+  expect(await cuts()).toHaveLength(1);
+});
+
 test('効果音：分割すると1回鳴り、オフにすると鳴らない', async ({ device }) => {
   const app = await device({ open: false });
   // 音を出す部品を、鳴った回数を数えるだけのものに置き換える

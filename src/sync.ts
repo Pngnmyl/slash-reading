@@ -45,14 +45,20 @@ export const bookFileName = (id: string) => (id === 'main' ? 'library' : 'b-' + 
 
 // ---- 表示 ----
 
+/** 同期の状態を表示する（一覧の画面と設定の画面の両方に出す） */
 export const setSyncStatus = (text: string) =>
   document.querySelectorAll('.sync-status').forEach(e => {
     e.textContent = '同期：' + text;
   });
+/** 同期ボタン（一覧の画面と設定の画面）の文字を変える */
 export const setSyncButtons = (text: string) =>
   document.querySelectorAll('.sync-button').forEach(e => {
     e.textContent = text;
   });
+/**
+ * 同期の失敗を表示する。ログインが必要なときは、どうすれば再ログインできるかを案内する
+ * （ログイン窓を閉じられた直後は自動では開かないので、同期ボタンを押してもらう）
+ */
 export const showSyncError = (e: unknown) =>
   setSyncStatus(
     e && (e as Error).message === NEED_LOGIN
@@ -96,6 +102,7 @@ export function bookPayload(): Payload {
 export function schedulePush() {
   clearTimeout(ST.pushTimer);
   ST.pushTimer = null;
+  // 同期先の内容をまだ読んでいないうちは送らない（読む前に送ると、ほかの端末の新しい内容を古い内容で上書きするため）
   if (!ST.bookDoc || !ST.bookReady) return;
   ST.pushTimer = setTimeout(pushBook, PUSH_DELAY_MS);
 }
@@ -106,10 +113,12 @@ export async function pushBook() {
   if (!ST.bookDoc || !ST.bookReady || !ST.sentences.length) return;
   const payload = JSON.stringify(bookPayload());
   if (payload === ST.bookSent) return;
+  // 大きすぎる本は送らない（この端末には保存してあるので、内容は失われない）
   if (payload.length > MAX_PAYLOAD_CHARS) {
     setSyncStatus('データが大きすぎて同期できません');
     return;
   }
+  // 送り終わる前に印を付けておく（送っている間に同じ内容をもう一度送らないように）。失敗したら外して、次に送り直す
   ST.bookSent = payload;
   try {
     await ST.bookDoc.set(JSON.parse(payload));
@@ -146,12 +155,13 @@ function sentenceFrom(r: SentenceSource & { b: unknown }, open: unknown) {
 /** ほかの端末の本を丸ごと採用する */
 function adoptRemoteBook(d: Payload, payload: string) {
   dropPress();
+  // 文が入れ替わるので、この端末の戻す・やり直す履歴は使えなくなる
   ST.sentences = d.lib.map(r => sentenceFrom(r, r.o));
   ST.cfg = d.cfg;
   ST.importedAt = d.lu || 0;
   ST.undoStack = [];
   ST.redoStack = [];
-  ST.bookSent = payload;
+  ST.bookSent = payload; // 受け取った内容と同じなので、送り返さない
   setSyncStatus('同期済み');
   render();
 }
@@ -163,7 +173,7 @@ function mergeRemoteSentences(d: Payload) {
   let mineIsNewer = false;
   d.lib.forEach((r, i) => {
     const s = ST.sentences[i];
-    if (!s || s.text !== r.t) return;
+    if (!s || s.text !== r.t) return; // 同じ取り込みなら文の並びは同じはずだが、念のため英文でも確かめる
     if ((r.u || 0) > s.blocksAt) {
       dropPress(i);
       s.blocks = validBlocks(r.b, s.words.length);
@@ -180,10 +190,12 @@ function mergeRemoteSentences(d: Payload) {
   });
   if (mineIsNewer) ST.bookSent = '';
   setSyncStatus('同期済み');
+  // 描き直すと送る処理も走る（mineIsNewer なら、ここで送り直す）
   renderWhenIdle();
 }
 /** Driveの本が変わったとき（中身の形は送る側で決まっているが、古い版や壊れたデータもあり得るので、値ごとに確かめる） */
 export function onRemoteBook(snap: Snapshot<Payload>) {
+  // hasPendingWrites：この端末の書き込みがまだ届いていない通知（DriveDoc からは来ないが、通知の形として確かめておく）
   if (snap.metadata.hasPendingWrites) return;
   if (!snap.exists) {
     ST.bookReady = true;
@@ -204,15 +216,18 @@ export function onRemoteBook(snap: Snapshot<Payload>) {
     schedulePush();
     return;
   }
+  // bookPayload と同じ項目の並びで文字列にする（自分が送った内容なら、ST.bookSent とちょうど同じ文字列になる）
   const payload = JSON.stringify({ lu: d.lu, cfg: d.cfg, lib: d.lib, ls: d.ls, lt: d.lt });
   // 最後に読んだ文は、新しいほう
   if ((d.lt || 0) > ST.lastSentenceAt) {
     ST.lastSentence = d.ls || 0;
     ST.lastSentenceAt = d.lt;
+    // 開いた直後なら、ほかの端末で最後に読んだ文へ移動する（描き終わってから）
     if (!ST.bookReady) setTimeout(scrollToLastRead, 60);
   }
   ST.bookReady = true;
   if (payload === ST.bookSent) return; // 自分が送った内容
+  // 取り込み時刻が新しいほうの本を採用する（取り込み直すと文が入れ替わるため、文ごとには合わせられない）
   const theirs = d.lu || 0;
   // サンプルのままの本は、内容が違えば相手を採用する（初めての端末のサンプルで、本物を上書きしないように）
   const sampleDiffers =
@@ -227,6 +242,7 @@ export function onRemoteBook(snap: Snapshot<Payload>) {
 /** 同じ端末のほかのタブが保存した本を合わせる。取り込みが新しければ丸ごと採用、同じなら文ごとに新しいほう */
 export function mergeFromTab(saved: SavedBook | null) {
   if (!saved || !Array.isArray(saved.S)) return;
+  // 合わせ方は onRemoteBook と同じ（取り込み時刻 → 文ごとの時刻）。ただし同じ端末なので、送り直しはしない
   const lastReadChanged = (saved.LT || 0) > ST.lastSentenceAt;
   if (lastReadChanged) {
     ST.lastSentence = saved.LS || 0;
@@ -277,12 +293,14 @@ export function pushItems() {
   const json = JSON.stringify(ST.items);
   if (json === ST.itemsSent) return;
   ST.itemsSent = json;
+  // JSON.parse(json)：送る途中で一覧が変わっても、送る内容が変わらないように写しを送る
   ST.itemsDoc.set({ books: JSON.parse(json) }).catch(() => {
     ST.itemsSent = '';
   });
 }
 /** 2つの一覧が同じ内容か（項目の並び順や、項目の中の値の並び順の違いは無視する） */
 export function sameItems(a: Entry[], b: Entry[]) {
+  // 項目ごとに、値の名前を並べ替えて文字列にし、さらに項目を並べ替えてつなぐ
   const key = (items: Entry[]) =>
     items
       .map(e => JSON.stringify(e, Object.keys(e).sort()))
@@ -303,6 +321,7 @@ function cleanUpDeletedBooks() {
       })
       .catch(() => {});
 }
+/** 一覧をこの端末にだけ保存する（同期先から受け取った内容なので、saveItems のように送り返さない） */
 function saveItemsLocally() {
   try {
     localStorage.setItem(ITEMS_KEY, JSON.stringify(ST.items));
@@ -334,6 +353,7 @@ export function onRemoteItems(snap: Snapshot<IndexDoc>) {
 
 // ---- Driveのファイル ----
 
+/** Google Drive のAPI（ファイルの一覧・作成・削除・読み取り）と、中身の書き込み用のAPI */
 export const DRIVE_API = 'https://www.googleapis.com/drive/v3/',
   DRIVE_UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3/';
 /** 見張っているファイルの確認（「今すぐ同期」で全部を呼ぶ） */
@@ -343,13 +363,14 @@ export async function driveFetch(
   url: string,
   opt: { method?: string; headers?: Record<string, string>; body?: string } = {},
 ): Promise<Response> {
+  // 期限まで30秒を切ったトークンは使わない（送っている途中で切れないように）
   if (!hasToken(30000)) throw new Error(NEED_LOGIN);
   const r = await fetch(url, {
     ...opt,
     headers: { Authorization: 'Bearer ' + ST.token, ...(opt.headers || {}) },
   });
   if (r.status === 401) {
-    ST.tokenExpiry = 0;
+    ST.tokenExpiry = 0; // 期限前でも無効になっていた（ログアウト、権限の取り消し など）
     throw new Error(NEED_LOGIN);
   }
   if (!r.ok) throw new Error('Drive ' + r.status);
@@ -370,6 +391,7 @@ export class DriveDoc {
   declare lastState: 'e' | 'n' | null;
   /** 書き込みの順番待ち */
   declare queue: Promise<unknown>;
+  /** name：ファイル名（.json は付けない） */
   constructor(name: string) {
     this.fileName = name + '.json';
     this.id = null;
@@ -392,6 +414,7 @@ export class DriveDoc {
   }
   /** 書き込む。書き込みは1件ずつ順番に実行する（同時実行による二重作成と、古い内容の上書きを防ぐ） */
   set(data: unknown): Promise<void> {
+    // 前の書き込みが失敗しても、次の書き込みは実行する。順番待ちの列は失敗で止めない
     const run = () => this.write(data),
       done = this.queue.then(run, run);
     this.queue = done.catch(() => {});
@@ -442,6 +465,7 @@ export class DriveDoc {
   async read(): Promise<unknown> {
     const id = await this.fileId();
     if (!id) return null;
+    // 先に版の番号だけを読み、変わっていなければ中身は読まない（約20秒ごとに読むので、通信量を減らす）
     let meta;
     try {
       meta = await (await driveFetch(DRIVE_API + 'files/' + id + '?fields=version')).json();
@@ -462,6 +486,7 @@ export class DriveDoc {
    */
   watch<T>(onChange: (s: Snapshot<T>) => void, onError?: (e: unknown) => void): () => void {
     let active = true;
+    // 見張りを始めたら、前に読んだ版に関係なく、最初の1回は必ず知らせる
     this.version = null;
     this.lastState = null;
     const check = async () => {
@@ -472,10 +497,12 @@ export class DriveDoc {
         if (!data && this.lastState === 'n') return; // ないままなら、知らせ直さない
         this.lastState = data ? 'e' : 'n';
         onChange({ exists: !!data, data: () => data as T, metadata: { hasPendingWrites: false } });
+        // 失敗は onError に知らせるだけで、見張りは続ける（通信が戻れば、次の確認で読める）
       } catch (e) {
         onError?.(e);
       }
     };
+    // スマホでアプリに戻ってきたときは、20秒を待たずにすぐ確認する（ほかの端末で読んでいた続きを見せるため）
     const onVisible = () => {
       if (document.visibilityState === 'visible') check();
     };
@@ -501,6 +528,7 @@ export function watchBook() {
   ST.bookDoc = ST.drive.doc(bookFileName(ST.curBook));
   setSyncStatus('接続中…');
   ST.unwatchBook = ST.bookDoc.watch(onRemoteBook, showSyncError);
+  // しばらくたっても最初の読み込みが済まなければ（通信が遅い・切れている）、そのことを表示する
   setTimeout(() => {
     if (!ST.bookReady && ST.bookDoc) setSyncStatus('同期先に届いていません');
   }, CONNECT_WARN_MS);
@@ -508,6 +536,7 @@ export function watchBook() {
 /** 同期を始める（一覧と、開いている本の見張り） */
 export function startSync() {
   if (ST.drive) return;
+  // 同じ名前のファイルは同じ窓口を使う（書き込みの順番待ちと、読んだ版の記録を共有するため）
   ST.drive = {
     doc: (name: string) => {
       let doc = driveDocs.get(name);
@@ -536,6 +565,7 @@ export function syncNow() {
 export function beginSync() {
   ST.syncWanted = false;
   ST.noAutoLoginUntil = 0;
+  // 次に開いたときも同期を再開できるように覚えておく
   try {
     localStorage.setItem(SYNC_KEY, '1');
   } catch (e) {}
@@ -557,7 +587,7 @@ export function onLateToken(late?: boolean) {
 
 /** 同じ端末のほかのタブが保存したとき（一覧、開いている本、設定） */
 function onStorage(e: StorageEvent) {
-  if (!e.newValue) return;
+  if (!e.newValue) return; // 削除された（ほかのタブで本を削除した など）ときは、一覧の変更のほうで扱う
   let value;
   try {
     value = JSON.parse(e.newValue);
@@ -567,6 +597,7 @@ function onStorage(e: StorageEvent) {
   if (e.key === ITEMS_KEY && Array.isArray(value)) {
     if (mergeItems(value)) {
       repairParents();
+      // 合わせた結果を保存し直す（変わったときだけ。タブどうしで保存を送り合い続けないように）
       saveItems();
       afterItemsChanged();
     }
@@ -579,6 +610,7 @@ function onStorage(e: StorageEvent) {
 }
 /** 同期ボタン：必要ならログインしてから、同期を始める（または今すぐ同期） */
 async function onSyncButton() {
+  // ログイン窓を閉じずに放置してから、あとでログインが完了した場合にも同期を始められるよう、押されたことを覚えておく
   ST.syncWanted = true;
   try {
     if (!hasToken()) await getToken(true);
@@ -605,16 +637,20 @@ function renewOnTap(e: MouseEvent) {
     .catch(err => {
       ST.renewing = false;
       if (err.message === SUPERSEDED) return;
+      // 窓を閉じられた・失敗した：しばらくは自動で開かない（押すたびに窓が出て、操作の邪魔にならないように）
       ST.noAutoLoginUntil = Date.now() + NO_AUTO_LOGIN_MS;
       showSyncError({ message: NEED_LOGIN });
     });
 }
+/** 同期の受け付けを登録する */
 export function init() {
+  // スマホは、アプリが裏に回るとすぐ処理が止まるので、待たずに送る
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') flushPush();
   });
   addEventListener('pagehide', flushPush);
   addEventListener('storage', onStorage);
   document.querySelectorAll<HTMLElement>('.sync-button').forEach(button => (button.onclick = onSyncButton));
+  // true：ほかの処理より先に受け取る（押したボタンの処理で画面が変わっても、確実に再ログインを始められるように）
   document.addEventListener('click', renewOnTap, true);
 }

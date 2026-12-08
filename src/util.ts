@@ -69,7 +69,12 @@ export function $<K extends keyof Dynamic>(q: K): Dynamic[K] | null;
 export function $(q: string): Element | null {
   return document.querySelector(q);
 }
+/** 本の文を並べる要素（描画で何度も使うので、1回だけ探しておく） */
 export const listEl = $('#sentences');
+/**
+ * HTMLとして特別な意味を持つ文字（& < > " '）を置き換える。取り込んだ英文・名前などをHTMLに入れるときは必ず通す
+ * （タグがそのまま入ると、ページの中で実行されてしまうため）
+ */
 export const escapeHtml = (s: unknown): string =>
   String(s).replace(
     /[&<>"']/g,

@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html lang="ja"><head><meta charset="utf-8">
+<!-- CSP：このページで動かしてよいもの・通信してよい先を、自分のファイルとGoogleのログイン・Drive・スプレッドシートだけに限る（ほかより先に置く） -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' https://accounts.google.com/gsi/style; connect-src 'self' https://accounts.google.com/gsi/ https://www.googleapis.com https://sheets.googleapis.com; frame-src https://accounts.google.com/gsi/; img-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>スラッシュリーディング・ツリー</title>
@@ -7,18 +8,22 @@
 <meta name="theme-color" content="#1B6E8C">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-192.png">
+<!-- Googleのログイン部品（同期とスプレッドシートの読み込みに使う） -->
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 <link rel="stylesheet" href="css/style.css"></head><body>
 <h1>スラッシュリーディング・ツリー</h1>
+<!-- リーディングリスト一覧の画面 -->
 <div id="library"><p class="hint sync-status">同期：未接続</p><p id="save-warning" class="hint" role="status"></p><p id="library-note" class="hint" role="status"></p><button id="library-sync-button" class="sync-button">Googleでログインして同期を始める</button><div class="sort-bar"><label>並び順<select id="sort-mode"><option value="read">最後に読んだ順</option><option value="date">取り込み日付順（新しい順）</option><option value="name">名前順</option><option value="manual">手動順</option></select></label><button id="manual-sort" hidden>手動で並び替え</button></div>
 <div id="folder-path" hidden><button id="folder-up">← 上の階層</button> <b id="folder-name"></b></div>
 <div id="items"></div><div class="list-actions"><button id="new-folder">新しいフォルダ</button><button id="new-import">新しいリーディングリストを取り込む</button></div></div>
+<!-- 本の画面（文は JS が #sentences に描く） -->
 <div id="book" hidden>
 <p><button id="book-back">← リーディングリスト一覧</button><b id="book-title"></b></p>
 <p class="hint">⊕で展開し、単語をタップするとそこから分割します。ブロックを長押し（マウスはそのままドラッグ）して、左右に動かすと階層が変わり、直前のブロックに重ねると再結合します。</p>
 <p id="book-message" role="status"></p>
 <main id="sentences"></main>
 </div>
+<!-- 設定（ツールバーの「設定」で開く） -->
 <div id="settings" hidden>
 <label>効果音<input type="checkbox" id="setting-sound" checked></label>
 <label>分割エフェクト<input type="checkbox" id="setting-effect" checked></label>
@@ -28,6 +33,7 @@
 <p id="settings-sync-status" class="hint sync-status">同期：未接続</p>
 <button id="settings-sync-button" class="sync-button">Googleでログインして同期を始める</button>
 </div>
+<!-- 取り込みの画面（新しいリーディングリスト、または開いている本の取り込み直し） -->
 <section id="import" hidden><div class="sheet">
 <h2>取り込み設定</h2>
 <p class="hint">スプレッドシートの範囲をコピーして貼り付けるか、CSV / TSV ファイルを選んでください。</p>
@@ -49,6 +55,7 @@
 <p id="import-summary" role="status"></p>
 <div class="import-actions"><button id="import-read">読み込み</button><button id="import-apply" hidden>反映する</button><button id="import-rename" hidden>名前を保存</button><button id="import-close">閉じる</button></div>
 </div></section>
+<!-- 本の画面の下に固定するツールバー -->
 <nav id="toolbar" hidden>
 <button id="toolbar-list" aria-label="リーディングリスト一覧">一覧</button>
 <button id="undo" aria-label="戻す（元に戻す）">↶ 戻す</button>

@@ -125,8 +125,9 @@ export function readImportText() {
   ST.importPlan = null;
   $('#import-apply').hidden = true;
   $('#import-summary').textContent = '';
+  // 区切り文字の欄：''＝自動で判定、'n'＝区切りなし、それ以外はその文字
   const chosen = $('#import-delimiter').value,
-    text = $('#import-text').value.replace(/^\uFEFF/, ''),
+    text = $('#import-text').value.replace(/^\uFEFF/, ''), // 先頭の見えない印（BOM）は、1列目の見出しに混ざらないよう除く
     delimiter = chosen === '' ? detectDelimiter(text, ST.importFromFile) : chosen === 'n' ? '' : chosen;
   ST.importRows = parseTable(text, delimiter);
   const delimiterName =
@@ -139,7 +140,7 @@ export function readImportText() {
     $('#import-preview').innerHTML = '';
     return;
   }
-  const width = rows.reduce((a, r) => Math.max(a, r.length), 0);
+  const width = rows.reduce((a, r) => Math.max(a, r.length), 0); // 行によって列の数が違うときは、いちばん多い行に合わせる
   // 利用者が選んでいなければ：1列で、1行目が文らしい（4語以上）なら見出しなし、それ以外は見出しあり
   if (!ST.headerTouched)
     $('#import-header').checked = !(width === 1 && rows[0].some(c => c.trim().split(/\s+/).length >= 4));
@@ -150,6 +151,7 @@ export function readImportText() {
     nameOf = (i: number) => (hasHeader && header[i]?.trim() ? header[i].trim() : '列' + columnName(i)),
     english = guessEnglishColumn(body, columns),
     id = hasHeader ? guessIdColumn(header, columns, english) : -1;
+  // 列の割り当ての欄：英文の列、IDの列（取り込み直しのときの照合用）、表示用の列（英文とIDの列以外を最初から選んでおく）
   const option = (i: number, selected: boolean) =>
     `<option value="${i}"${selected ? ' selected' : ''}>${escapeHtml(nameOf(i))}</option>`;
   const shown = (i: number) =>
@@ -158,6 +160,7 @@ export function readImportText() {
     `<label>英文の列<select id="import-english-column">${columns.map(i => option(i, i === english)).join('')}</select></label>` +
     `<label>IDの列<select id="import-id-column"><option value="-1">なし（英文で照合）</option>${columns.map(i => option(i, i === id)).join('')}</select></label>` +
     `<fieldset><legend>表示用の列</legend>${columns.map(shown).join('')}</fieldset>`;
+  // 見本は先頭の3行だけ、各項目は40文字まで（長い表でも画面が埋まらないように）
   const cells = (r: string[]) => columns.map(i => `<td>${escapeHtml((r[i] || '').slice(0, 40))}</td>`).join('');
   $('#import-preview').innerHTML =
     `<table><tr class="preview-heading">${columns.map(i => `<td>${escapeHtml(nameOf(i))}</td>`).join('')}</tr>` +
@@ -314,11 +317,13 @@ function suggestName(name: string) {
 
 // ---- スプレッドシート ----
 
+/** スプレッドシートの欄に、案内や失敗の理由を表示する（空なら消す） */
 export const showSheetMessage = (message?: string) => {
   $('#sheet-message').textContent = message || '';
 };
 /** URL（またはID）からスプレッドシートのIDを取り出す */
 export const spreadsheetId = (url: string) => {
+  // URLの「/spreadsheets/d/ID/」の部分か、IDだけを貼り付けた場合（20文字以上の英数字）
   const m = /\/spreadsheets\/d\/([a-zA-Z0-9_-]+)/.exec(url) || /^([a-zA-Z0-9_-]{20,})$/.exec(url.trim());
   return m && m[1];
 };
@@ -380,7 +385,8 @@ async function listSheets() {
   }
   type Meta = { properties: { title: string }; sheets: { properties: { sheetId: number; title: string } }[] };
   const d = await sheetsGet<Meta>(SHEETS_API + id + '?fields=properties.title,sheets.properties(sheetId,title)');
-  if (gen !== ST.importGen) return;
+  if (gen !== ST.importGen) return; // 待っている間に、取り込み画面が閉じられた
+  // URLの「gid=番号」は、ブラウザで開いていたシートの番号。そのシートを最初から選んでおく
   const gid = (/[#&?]gid=(\d+)/.exec($('#sheet-url').value) || [])[1];
   $('#sheet-select').innerHTML = d.sheets
     .map(({ properties: p }) => {
@@ -433,6 +439,7 @@ function onFileChosen() {
     readImportText();
   });
 }
+/** 取り込み画面の操作の受け付けを登録する */
 export function init() {
   // 新しいリーディングリストの取り込み
   $('#new-import').onclick = () => {
