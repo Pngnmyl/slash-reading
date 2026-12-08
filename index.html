@@ -84,10 +84,10 @@ a.w{color:inherit;text-decoration:underline dotted var(--acc);-webkit-touch-call
 #gs button{min-height:40px;margin:4px 6px 4px 0;padding:0 12px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);font:inherit;font-size:14px;cursor:pointer}
 #gs button[hidden]{display:none}
 #gs-m{margin:4px 0 0;color:var(--cut);font-size:13px}
-#tms{color:var(--cut);font-weight:600}#tms:empty{display:none}#im-dh:empty{display:none}
+#tms,#tnote{color:var(--cut);font-weight:600}#tms:empty,#tnote:empty{display:none}#im-dh:empty{display:none}
 </style></head><body>
 <h1>スラッシュリーディング・ツリー</h1>
-<div id="top"><p class="hint sy">同期：未接続</p><p id="tms" class="hint" role="status"></p><button id="sy-go2" class="sybtn">Googleでログインして同期を始める</button><div class="tb"><label>並び順<select id="so"><option value="read">最後に読んだ順</option><option value="date">取り込み日付順（新しい順）</option><option value="name">名前順</option><option value="manual">手動順</option></select></label><button id="srt" hidden>手動で並び替え</button></div>
+<div id="top"><p class="hint sy">同期：未接続</p><p id="tms" class="hint" role="status"></p><p id="tnote" class="hint" role="status"></p><button id="sy-go2" class="sybtn">Googleでログインして同期を始める</button><div class="tb"><label>並び順<select id="so"><option value="read">最後に読んだ順</option><option value="date">取り込み日付順（新しい順）</option><option value="name">名前順</option><option value="manual">手動順</option></select></label><button id="srt" hidden>手動で並び替え</button></div>
 <div id="crumb" hidden><button id="upb">← 上の階層</button> <b id="cp"></b></div>
 <div id="tl"></div><div class="two"><button id="nf">新しいフォルダ</button><button id="new">新しいリーディングリストを取り込む</button></div></div>
 <div id="app" hidden>
@@ -306,7 +306,7 @@ function fromTab(j){if(!j||!Array.isArray(j.S))return;const lt=(j.LT||0)>LT;if(l
  const ch=[];j.S.forEach((r,i)=>{const s=S[i];if(!s||!r||s.t!==r.t)return;let c=false;if((r.u||0)>s.u){if(P&&P.s===i){clearTimeout(P.tm);P=null}s.b=vb(r.b,s.w.length);s.u=r.u;c=true}if((r.v||0)>(s.v||0)){s.open=!!r.open;s.v=r.v;c=true}if(c)ch.push(i)});
  if(ch.length)renderS(ch);else if(lt)markLast()}
 addEventListener('storage',e=>{if(!e.newValue)return;let j;try{j=JSON.parse(e.newValue)}catch(x){return}
- if(e.key==='slr-idx'&&Array.isArray(j)){if(mergeIdx(j)){fixIdx();saveIdx();if(!$('#top').hidden)renderTop();else{const b=ent(CUR);if(b)$('#bt').textContent=b.name}}}
+ if(e.key==='slr-idx'&&Array.isArray(j)){if(mergeIdx(j)){fixIdx();saveIdx();afterIdx()}}
  else if(CUR&&e.key==='slr-b-'+CUR)fromTab(j);
  else if(e.key==='slr-opt'){applyO(j);if(CUR)rdr();else fit()}});
 let GONE=false,AUTO='',SORTM=false,RN=null,CURF='root',MV=null,NEWM=false,COL=null,IREF=null,IREADY=false,IL='',UNSUB=null;
@@ -315,10 +315,14 @@ function pushIdx(){if(!IREF||!IREADY)return;const p=JSON.stringify(IDX);if(p===I
 function remoteIdx(snap){
  if(snap.metadata.hasPendingWrites)return;
  IREADY=true;setSync('同期済み');
- if(snap.exists&&Array.isArray(snap.data().books)){mergeIdx(snap.data().books);fixIdx();if(!GONE){GONE=true;IDX.filter(b=>b.del&&b.k!=='f'&&!b.gone).forEach(b=>COL.doc(b.id==='main'?'library':'b-'+b.id).delete().then(()=>{b.gone=true;try{localStorage.setItem('slr-idx',JSON.stringify(IDX))}catch(e){}}).catch(()=>{}))}IDX.filter(b=>b.del&&b.id!==CUR).forEach(b=>{try{localStorage.removeItem('slr-b-'+b.id)}catch(e){}});try{localStorage.setItem('slr-idx',JSON.stringify(IDX))}catch(e){}if(!$('#top').hidden)renderTop()}
+ if(snap.exists&&Array.isArray(snap.data().books)){mergeIdx(snap.data().books);fixIdx();if(!GONE){GONE=true;IDX.filter(b=>b.del&&b.k!=='f'&&!b.gone).forEach(b=>COL.doc(b.id==='main'?'library':'b-'+b.id).delete().then(()=>{b.gone=true;try{localStorage.setItem('slr-idx',JSON.stringify(IDX))}catch(e){}}).catch(()=>{}))}IDX.filter(b=>b.del&&b.id!==CUR).forEach(b=>{try{localStorage.removeItem('slr-b-'+b.id)}catch(e){}});try{localStorage.setItem('slr-idx',JSON.stringify(IDX))}catch(e){}afterIdx()}
  pushIdx();
 }
 // 一覧の合わせ込み：項目ごとに更新時刻（ts）の新しいほうを採用し、最後に読んだ時刻（rd）は大きいほう。何か変わればtrue
+// 一覧が外（ほかのタブ・端末）から変わったあと：開いている本が削除されていれば、知らせて一覧へ戻す。
+// 名前の入力中・移動先の選択中は、入力が消えないよう描き直さない（保存・取消・移動のときに最新を描く）
+function afterIdx(){if(CUR&&(ent(CUR)||{}).del){showTop();topNote('開いていたリーディングリストは、ほかの画面で削除されました。');return}if(!$('#top').hidden){if(!(RN||MV))renderTop()}else{const b=ent(CUR);if(b)$('#bt').textContent=b.name}}
+let TN=0;function topNote(m){clearTimeout(TN);$('#tnote').textContent=m;TN=setTimeout(()=>{$('#tnote').textContent=''},8000)}
 function mergeIdx(books){const m=new Map(IDX.map(b=>[b.id,b]));let c=false;books.forEach(b=>{if(!b||!b.id)return;const o=m.get(b.id),rd=Math.max(o&&o.rd||0,b.rd||0);if(!o||(b.ts||0)>(o.ts||0)){m.set(b.id,b);c=true}const w=m.get(b.id);if(rd&&w.rd!==rd){w.rd=rd;c=true}});IDX=[...m.values()];return c}
 const ent=id=>IDX.find(b=>b.id===id);
 const par=b=>b.p||'root';
@@ -345,7 +349,7 @@ function renderTop(){
 function mv(id,d){const bs=sortKids(CURF),t=Date.now();bs.forEach((b,k)=>{if(b.ord!==k){b.ord=k;b.ts=t}});const i=bs.findIndex(b=>b.id===id),j=i+d;if(i<0||j<0||j>=bs.length)return;const a=bs[i],c=bs[j];a.ord=j;c.ord=i;a.ts=c.ts=t;saveIdx();renderTop()}
 function subscribeBook(){if(!COL||!CUR)return;REF=COL.doc(CUR==='main'?'library':'b-'+CUR);setSync('接続中…');UNSUB=REF.onSnapshot(remote,syncErr);setTimeout(()=>{if(!READY&&REF)setSync('同期先に届いていません')},10000)}
 function openBook(id){
- if(CUR)save();
+ RN=null;MV=null;if(CUR)save();
  if(UNSUB){UNSUB();UNSUB=null}
  CUR=id;loadBook(id);U=[];R=[];LAST='';READY=false;REF=null;
  if(COL)subscribeBook();else setSync('この端末のみ');
@@ -353,7 +357,9 @@ function openBook(id){
  $('#top').hidden=true;$('#app').hidden=false;$('#bar').hidden=false;render();scrollTo(0,0);setTimeout(toLast,100);
 }
 function showTop(){
- if(CUR){const e0=ent(CUR);if(e0){e0.rd=Date.now();saveIdx()}save();clearTimeout(pend);const r=REF,p=JSON.stringify(payload());if(r&&READY&&p!==LAST&&p.length<=MAXP){LAST=p;r.set(JSON.parse(p)).catch(()=>{})}}
+ if(CUR){const e0=ent(CUR);clearTimeout(pend);
+  if(e0&&e0.del){try{localStorage.removeItem('slr-b-'+CUR)}catch(x){}if(COL)COL.doc(CUR==='main'?'library':'b-'+CUR).delete().then(()=>{e0.gone=true}).catch(()=>{})}
+  else{if(e0){e0.rd=Date.now();saveIdx()}save();const r=REF,p=JSON.stringify(payload());if(r&&READY&&p!==LAST&&p.length<=MAXP){LAST=p;r.set(JSON.parse(p)).catch(()=>{})}}}
  if(UNSUB){UNSUB();UNSUB=null}
  CUR=null;REF=null;READY=false;S=[];U=[];R=[];
  $('#app').hidden=true;$('#bar').hidden=true;$('#pn').hidden=true;$('#top').hidden=false;renderTop();scrollTo(0,0);
@@ -364,7 +370,7 @@ $('#tl').onclick=e=>{const g=a=>e.target.closest('['+a+']');let t;
  if(t=g('data-f')){CURF=t.dataset.f;SORTM=false;renderTop();return}
  if(t=g('data-r')){RN=t.dataset.r;MV=null;renderTop();return}
  if(t=g('data-mv')){MV=t.dataset.mv;RN=null;renderTop();return}
- if(t=g('data-mo')){const b=ent(t.dataset.mo);if(b){b.p=$('#mvs').value;b.ts=Date.now();saveIdx()}MV=null;renderTop();return}
+ if(t=g('data-mo')){const b=ent(t.dataset.mo);if(b){b.p=$('#mvs').value;b.ts=Date.now();fixIdx();saveIdx()}MV=null;renderTop();return}
  if(g('data-cc')){RN=null;MV=null;renderTop();return}
  if(t=g('data-sv')){const b=IDX.find(b=>b.id===t.dataset.sv),v=$('#rn').value.trim();if(b&&v){b.name=v;b.ts=Date.now();saveIdx()}RN=null;renderTop();return}
  if(t=g('data-up')){mv(t.dataset.up,-1);return}
