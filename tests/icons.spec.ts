@@ -1,5 +1,6 @@
-// ⊕⊖ の画像のテスト：アップロード（縮小・透過）、展開・折りたたみの2つ、回転・反転、もう片方のコピー、元に戻す、保存
-import { test, expect, type App } from './helpers';
+// ⊕⊖ の画像のテスト：アップロード（縮小・透過）、展開・折りたたみの2つ、回転・反転、もう片方のコピー、元に戻す、保存、
+// ライブラリ（追加・選択・削除・上限・前の版からの移行）、端末どうしの同期
+import { test, expect, type App, type FakeDrive } from './helpers';
 
 const SAMPLE = 'サンプル（英文3文）';
 type Slot = 'open' | 'closed';
@@ -120,7 +121,8 @@ test('もう片方の画像をコピーでき、元の記号にも戻せる', as
   await upload(app, 'closed', { name: 'a.png', mimeType: 'image/png', buffer: await makePng(app, 300, 300) });
   await expect(action(app, 'open', 'copy')).toBeEnabled();
   await action(app, 'open', 'copy').click();
-  expect(await app.run(S => S.fn.customIcons.open === S.fn.customIcons.closed)).toBe(true);
+  // 表示の作り直しは待ち時間があるので、反映されるまで待つ
+  await expect.poll(() => app.run(S => S.fn.customIcons.open === S.fn.customIcons.closed)).toBe(true);
   // コピーしたあとは別々に変えられる（展開のほうだけ上下反転）
   await action(app, 'open', 'flip-vertical').click();
   await expect.poll(async () => (await inspect(app, 'open'))?.quadrants).toBe('透透赤透');
@@ -134,7 +136,7 @@ test('もう片方の画像をコピーでき、元の記号にも戻せる', as
   await app.page.locator('#open-icon-editor').click();
   await action(app, 'open', 'reset').click();
   await action(app, 'closed', 'reset').click();
-  expect(await app.run(S => S.fn.customIcons)).toEqual({ open: null, closed: null });
+  await expect.poll(() => app.run(S => S.fn.customIcons)).toEqual({ open: null, closed: null });
   await app.page.locator('#icon-editor-close').click();
   await expect(app.sentence(0).locator('.toggle')).toHaveText('⊖');
   await expect(app.sentence(1).locator('.toggle')).toHaveText('⊕');
@@ -195,4 +197,229 @@ test('「戻る」で画像の画面を閉じる', async ({ app }) => {
   await app.page.goBack().catch(() => null);
   await expect(app.page.locator('#icon-editor')).toBeHidden();
   await expect(app.page.locator('#book')).toBeVisible();
+});
+
+// ---- ライブラリ ----
+
+/** ライブラリの一覧に並んでいる画像 */
+const libraryItems = (app: App) => app.page.locator('#icon-library .icon-library-item');
+/** ライブラリの「画像を追加」で、ファイルをまとめて選ぶ */
+async function addToLibrary(app: App, files: { name: string; mimeType: string; buffer: Buffer }[]) {
+  await app.page.locator('#icon-library-file').setInputFiles(files);
+}
+/** ⊕⊖ の欄で「ライブラリから選ぶ」を開き、i番目の画像を選ぶ */
+async function pick(app: App, slot: Slot, i: number) {
+  await slotBox(app, slot).locator('.icon-choose').click();
+  await slotBox(app, slot).locator('.icon-picker-item').nth(i).click();
+}
+/** 赤い区画の大きさがちがうPNG（中身のちがう画像を何枚も作るため） */
+const pngFile = async (app: App, width: number, name = `w${width}.png`) => ({
+  name,
+  mimeType: 'image/png',
+  buffer: await makePng(app, width, 40),
+});
+
+test('ライブラリ：画像をまとめて追加し、⊕⊖ それぞれにライブラリから選べる。同じ画像は1枚にまとめる', async ({
+  app,
+}) => {
+  await openEditor(app);
+  await expect(app.page.locator('#icon-library')).toContainText('まだ画像がありません');
+  // ライブラリが空のうちは選べない
+  await expect(slotBox(app, 'closed').locator('.icon-choose')).toBeDisabled();
+  await addToLibrary(app, [await pngFile(app, 40), await pngFile(app, 80)]);
+  await expect(libraryItems(app)).toHaveCount(2);
+  // 追加しただけでは、⊕⊖ は記号のまま
+  expect(await app.run(S => S.fn.customIcons)).toEqual({ open: null, closed: null });
+
+  await pick(app, 'closed', 1);
+  await expect.poll(async () => (await inspect(app, 'closed'))?.size).toBe('80x40');
+  // 選んだら一覧は閉じる。もう一度開くと、選んでいる画像に印が付いている
+  await expect(slotBox(app, 'closed').locator('.icon-picker')).toBeHidden();
+  await slotBox(app, 'closed').locator('.icon-choose').click();
+  await expect(slotBox(app, 'closed').locator('.icon-picker-item[aria-pressed="true"]')).toHaveCount(1);
+  await expect(slotBox(app, 'closed').locator('.icon-picker-item').nth(1)).toHaveAttribute('aria-pressed', 'true');
+  // ライブラリの一覧にも、使っている印（⊕）が出る
+  await expect(libraryItems(app).nth(1).locator('.icon-used')).toHaveText('⊕');
+
+  // ⊖ の「新しい画像を使う」で選んだ画像も、ライブラリに入る
+  await upload(app, 'open', await pngFile(app, 60));
+  await expect(libraryItems(app)).toHaveCount(3);
+  expect((await inspect(app, 'open'))?.size).toBe('60x40');
+  // 同じ画像をもう一度追加しても、増えない（⊕ の欄で選んでも、ライブラリの同じ画像を使う）
+  await addToLibrary(app, [await pngFile(app, 40, 'again.png')]);
+  await upload(app, 'closed', await pngFile(app, 60, 'same-as-open.png'));
+  await expect(libraryItems(app)).toHaveCount(3);
+  await expect(libraryItems(app).nth(2).locator('.icon-used')).toHaveText('⊕⊖');
+
+  // 再読み込みしても、ライブラリと選んだ画像が残る
+  await app.reload();
+  await openEditor(app);
+  await expect(libraryItems(app)).toHaveCount(3);
+  await expect.poll(async () => (await inspect(app, 'closed'))?.size).toBe('60x40');
+  await expect(app.sentence(0).locator('.toggle')).toHaveClass(/icon-closed/);
+});
+
+test('同じ画像を ⊕ と ⊖ で別の向きに使える。回転・反転しても、ライブラリの元の画像は変わらない', async ({ app }) => {
+  await openEditor(app);
+  await addToLibrary(app, [await pngFile(app, 80)]);
+  await expect(libraryItems(app)).toHaveCount(1);
+  const original = await app.run(S => S.fn.iconSettings.images[0].data);
+  await pick(app, 'closed', 0);
+  await pick(app, 'open', 0);
+  await action(app, 'open', 'rotate-right').click();
+  await expect.poll(() => inspect(app, 'open')).toMatchObject({ size: '40x80', quadrants: '透赤透透' });
+  expect(await inspect(app, 'closed')).toMatchObject({ size: '80x40', quadrants: '赤透透透' });
+  expect(await app.run(S => S.fn.iconSettings.images[0].data)).toBe(original);
+  // ライブラリから選び直すと、元の向きに戻る
+  await pick(app, 'open', 0);
+  await expect.poll(() => inspect(app, 'open')).toMatchObject({ size: '80x40', quadrants: '赤透透透' });
+});
+
+test('ライブラリの画像を削除する（2回押す）。使っていた ⊕⊖ は元の記号に戻る', async ({ app }) => {
+  await openEditor(app);
+  await addToLibrary(app, [await pngFile(app, 40), await pngFile(app, 80)]);
+  await expect(libraryItems(app)).toHaveCount(2);
+  await pick(app, 'closed', 0);
+  await expect.poll(() => app.run(S => !!S.fn.customIcons.closed)).toBe(true);
+  const remove = libraryItems(app).nth(0).locator('[data-delete-image]');
+  await remove.click();
+  // 1回目は確認だけで、まだ消さない
+  await expect(remove).toHaveText('本当に削除');
+  await expect(libraryItems(app)).toHaveCount(2);
+  await remove.click();
+  await expect(libraryItems(app)).toHaveCount(1);
+  await expect.poll(() => app.run(S => S.fn.customIcons.closed)).toBe(null);
+  await expect(slotBox(app, 'closed')).not.toHaveClass(/has-image/);
+  // 削除の印だけ残し、画像そのものは保存しない（保存容量を空ける）
+  expect(
+    await app.run(S => {
+      const saved = JSON.parse(localStorage.getItem('slr-icons')!);
+      return saved.images.map((i: { del?: boolean; data?: string }) => [!!i.del, !!i.data]);
+    }),
+  ).toEqual([
+    [true, false],
+    [false, true],
+  ]);
+});
+
+test('ライブラリは最大20枚。いっぱいなら、入りきらない画像は加えずに知らせる', async ({ app }) => {
+  await openEditor(app);
+  const files = [];
+  for (let w = 2; w < 2 + 21; w++) files.push(await pngFile(app, w * 2));
+  await addToLibrary(app, files);
+  await expect(app.page.locator('#icon-message')).toContainText('ライブラリがいっぱいです');
+  await expect(app.page.locator('#icon-message')).toContainText('1枚は加えませんでした');
+  await expect(libraryItems(app)).toHaveCount(20);
+  // ⊕⊖ の欄の「新しい画像を使う」も、いっぱいなら使わずに知らせる
+  await upload(app, 'closed', await pngFile(app, 100), false);
+  await expect(app.page.locator('#icon-message')).toContainText('ライブラリがいっぱいです');
+  await expect(libraryItems(app)).toHaveCount(20);
+  expect(await app.run(S => S.fn.customIcons.closed)).toBe(null);
+});
+
+test('前の版で保存した ⊕⊖ の画像は、ライブラリに移して、そのまま使う', async ({ app }) => {
+  // 前の版の保存の形：⊕⊖ ごとに画像そのもの（同じ画像は1枚にまとめる）
+  const png = (await makePng(app, 40, 20)).toString('base64');
+  await app.run((S, png) => {
+    const dataUrl = 'data:image/png;base64,' + png;
+    localStorage.setItem('slr-icons', JSON.stringify({ open: dataUrl, closed: dataUrl }));
+  }, png);
+  await app.reload();
+  await openEditor(app);
+  await expect(libraryItems(app)).toHaveCount(1);
+  await expect.poll(async () => (await inspect(app, 'closed'))?.size).toBe('40x20');
+  expect((await inspect(app, 'open'))?.size).toBe('40x20');
+  await expect(libraryItems(app).nth(0).locator('.icon-used')).toHaveText('⊕⊖');
+  // 新しい形で保存し直してある
+  expect(await app.run(S => Array.isArray(JSON.parse(localStorage.getItem('slr-icons')!).images))).toBe(true);
+});
+
+// ---- 同期 ----
+
+test.describe('画像の同期', () => {
+  /** Drive上の画像の設定 */
+  const driveIcons = (drive: FakeDrive) =>
+    drive.read<{ images: unknown[]; slots: Record<Slot, { id: string | null; rotation: number }> }>('icons.json');
+
+  test('ライブラリと選んだ画像・向きが、ほかの端末に届く。ほかの端末の回転も戻ってくる', async ({
+    app: a,
+    device,
+    drive,
+  }) => {
+    await a.startSync();
+    await openEditor(a);
+    await upload(a, 'closed', await pngFile(a, 80));
+    await expect.poll(() => driveIcons(drive)?.slots.closed.id).toBeTruthy();
+
+    const b = await device();
+    await b.startSync();
+    await expect.poll(async () => (await inspect(b, 'closed'))?.size).toBe('80x40');
+    await openEditor(b);
+    await expect(libraryItems(b)).toHaveCount(1);
+    await expect(b.sentence(0).locator('.toggle')).toHaveClass(/icon-closed/);
+
+    // Bで回転すると、Aにも届く（ふだんは20秒ごとの確認。ここではすぐに確認させる）
+    await action(b, 'closed', 'rotate-right').click();
+    await expect.poll(() => driveIcons(drive)?.slots.closed.rotation).toBe(1);
+    await a.poll();
+    await expect.poll(() => inspect(a, 'closed')).toMatchObject({ size: '40x80', quadrants: '透赤透透' });
+    // 何度変えても、画像の設定のファイルは1つ（画像ごとのファイルは作らない）
+    expect(drive.names().filter(name => name.startsWith('icon'))).toEqual(['icons.json']);
+  });
+
+  test('2台で同時に ⊕ と ⊖ を変えても、両方の変更が残る。削除も届く', async ({ app: a, device, drive }) => {
+    await a.startSync();
+    const b = await device();
+    await b.startSync();
+    await openEditor(a);
+    await openEditor(b);
+    // 互いの変更を読む前に、Aは ⊕、Bは ⊖ を変える
+    await upload(a, 'closed', await pngFile(a, 80));
+    await expect.poll(() => driveIcons(drive)?.slots.closed.id).toBeTruthy();
+    await upload(b, 'open', await pngFile(b, 60));
+    await expect.poll(() => driveIcons(drive)?.slots.open.id).toBeTruthy();
+    // Bは古い内容（Aの ⊕ を知らない）で上書きしたかもしれないが、確認しあううちにそろう
+    for (let i = 0; i < 2; i++) {
+      await a.poll();
+      await a.page.waitForTimeout(300);
+      await b.poll();
+      await b.page.waitForTimeout(300);
+    }
+    for (const device of [a, b]) {
+      await expect.poll(async () => (await inspect(device, 'closed'))?.size).toBe('80x40');
+      await expect.poll(async () => (await inspect(device, 'open'))?.size).toBe('60x40');
+      await expect(libraryItems(device)).toHaveCount(2);
+    }
+    expect(driveIcons(drive)?.images).toHaveLength(2);
+
+    // Aでライブラリから削除すると、Bでも消えて元の記号に戻る（古い内容と合わせても生き返らない）
+    const remove = libraryItems(a).nth(0).locator('[data-delete-image]');
+    await remove.click();
+    await remove.click();
+    await expect(libraryItems(a)).toHaveCount(1);
+    await expect.poll(() => drive.read('icons.json')?.images.filter((i: { del?: boolean }) => i.del).length).toBe(1);
+    await b.poll();
+    await expect(libraryItems(b)).toHaveCount(1);
+    await expect.poll(() => b.run(S => S.fn.customIcons.closed)).toBe(null);
+    expect((await inspect(b, 'open'))?.size).toBe('60x40');
+  });
+
+  test('そろったあとは、確認のたびに送り合わない', async ({ app: a, device, drive }) => {
+    await a.startSync();
+    await openEditor(a);
+    await upload(a, 'closed', await pngFile(a, 80));
+    const b = await device();
+    await b.startSync();
+    await expect.poll(async () => (await inspect(b, 'closed'))?.size).toBe('80x40');
+    const round = async () => {
+      await a.poll();
+      await a.page.waitForTimeout(500);
+      await b.poll();
+      await b.page.waitForTimeout(500);
+    };
+    await round();
+    const n = drive.writes();
+    for (let i = 0; i < 3; i++) await round();
+    expect(drive.writes() - n).toBe(0);
+  });
 });

@@ -2,6 +2,7 @@
 import { updateFindUi } from './reader.js';
 import { $ } from './util.js';
 import type {
+  IconSettings,
   Block,
   Cfg,
   Collection,
@@ -146,6 +147,12 @@ export interface State {
   itemsReady: boolean;
   /** 最後に送った一覧（同じ内容は送らない） */
   itemsSent: string;
+  /** ⊕⊖ の画像の同期ファイル */
+  iconsDoc: DriveDoc | null;
+  /** 画像の同期ファイルを1回読み終えた（読む前に送ると、ほかの端末の画像を消してしまう） */
+  iconsReady: boolean;
+  /** 最後に送った（または同期先と同じだと分かった）画像の設定のJSON。同じなら送らない */
+  iconsSent: string;
   /** 開いている本の見張りをやめる */
   unwatchBook: (() => void) | null;
   /** 削除済みの本のDriveファイルの片付けを、この回の起動で済ませた */
@@ -204,6 +211,9 @@ export const ST: State = {
   itemsDoc: null,
   itemsReady: false,
   itemsSent: '',
+  iconsDoc: null,
+  iconsReady: false,
+  iconsSent: '',
   unwatchBook: null,
   cleanedUp: false,
 };
@@ -355,7 +365,18 @@ export function loadSample() {
 // ---- 画面の設定 ----
 
 /**
- * ⊕⊖ の代わりに使う画像（この端末だけ。PNG の data URL、なければ null）。
+ * ⊕⊖ の画像のライブラリと、⊕⊖ それぞれに使う画像の指定（この端末に保存し、Driveで同期する）。
+ * 中身の入れ替えは icons.ts で行う（ほかのファイルからは読むだけ）
+ */
+export const iconSettings: IconSettings = {
+  images: [],
+  slots: {
+    open: { id: null, rotation: 0, flipped: false, ts: 0 },
+    closed: { id: null, rotation: 0, flipped: false, ts: 0 },
+  },
+};
+/**
+ * ⊕⊖ の代わりに、いま表示している画像（iconSettings から、回転・反転を済ませて作ったPNG の data URL。なければ null）。
  * open：展開したとき（⊖ の代わり）、closed：折りたたみのとき（⊕ の代わり）
  */
 export const customIcons: Record<'open' | 'closed', string | null> = { open: null, closed: null };

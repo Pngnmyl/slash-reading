@@ -27,6 +27,7 @@ interface Static {
   '#icon-editor': HTMLElement;
   '#icon-editor-close': HTMLButtonElement;
   '#icon-message': HTMLParagraphElement;
+  '#icon-library': HTMLDivElement;
   '#open-import-settings': HTMLButtonElement;
   '#import': HTMLElement;
   '#sheet-login': HTMLButtonElement;

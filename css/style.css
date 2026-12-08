@@ -606,9 +606,119 @@ a.word {
   background: var(--icon-closed) center / contain no-repeat;
   color: transparent;
 }
+/* 「ライブラリから選ぶ」と「新しい画像を使う」を横に並べる */
+.icon-choose-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+/* ファイルを選ぶ欄は、ボタンの形の枠（label）で見せる。欄そのものは見えなくするが、
+   キーボードで選べるよう display:none にはせず、枠の上に重ねて透明にする。
+   （#icon-editor を付けるのは、取り込みの画面と共通の .sheet label の display:block より優先するため） */
+#icon-editor .icon-upload {
+  position: relative;
+  padding: 0 12px;
+  display: inline-flex;
+  align-items: center;
+}
 .icon-upload input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.icon-upload:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+/* ライブラリから選ぶ一覧・ライブラリの一覧：小さな画像を、市松模様（透過の分かる背景）の上に並べる */
+.icon-picker,
+#icon-library {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.icon-picker-item,
+.icon-library-item {
+  position: relative;
+  width: 56px;
+  height: 56px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: repeating-conic-gradient(#d6dcde 0 25%, #fff 0 50%) 0 0 / 10px 10px;
+}
+.icon-picker-item {
+  cursor: pointer;
+}
+.icon-picker-item img,
+.icon-library-item img {
   display: block;
-  margin-top: 4px;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+/* 閉じているとき（上の display:flex が、hidden 属性の非表示より強いので、改めて消す） */
+.icon-picker[hidden] {
+  display: none;
+}
+/* いま選んでいる画像は、太い枠で目立たせる */
+.icon-picker-item[aria-pressed="true"] {
+  border: 3px solid var(--accent);
+  padding: 2px;
+}
+/* ライブラリの1枚：下に削除ボタンを付けるので、その分だけ下を空ける */
+.icon-library-item {
+  margin-bottom: 30px;
+}
+.icon-delete {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 50%;
+  transform: translateX(-50%);
+  min-width: 56px;
+  padding: 2px 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--card);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+/* 確認中（もう1回押すと削除）は、削除の色にする */
+.icon-delete[data-confirming] {
+  border-color: var(--cut);
+  color: var(--cut);
+}
+/* 使っている ⊕⊖ の印（右上に小さく） */
+.icon-used {
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 12px;
+  line-height: 18px;
+}
+.icon-library-box {
+  margin: 12px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.icon-library-box h3 {
+  margin: 0 0 8px;
+  font-size: 15px;
+}
+.icon-library-box .icon-upload {
+  margin-top: 8px;
 }
 .icon-actions {
   display: flex;
@@ -616,7 +726,9 @@ a.word {
   gap: 6px;
   margin-top: 6px;
 }
-.icon-actions button {
+.icon-actions button,
+.icon-choose,
+.icon-upload {
   min-height: 44px;
   padding: 0 12px;
   border: 1px solid var(--line);
@@ -626,7 +738,8 @@ a.word {
   font: inherit;
   cursor: pointer;
 }
-.icon-actions button:disabled {
+.icon-actions button:disabled,
+.icon-choose:disabled {
   opacity: 0.4;
   cursor: default;
 }

@@ -229,3 +229,94 @@ test('シートの値をタブ区切りにする（toTsv）：タブ・改行・
     ['say "hi"', '3', 'true'],
   ]);
 });
+
+test.describe('⊕⊖ の画像の設定（icons.ts）', () => {
+  test('回転・反転の重ね方：同じ操作を決まった回数くり返すと、元の向きに戻る', async ({ app }) => {
+    const r = await app.run(S => {
+      const start = { rotation: 0, flipped: false },
+        repeat = (t: 'rotate-left' | 'rotate-right' | 'flip-horizontal' | 'flip-vertical', n: number) => {
+          let o = start;
+          for (let i = 0; i < n; i++) o = S.fn.composeTransform(o, t);
+          return o;
+        };
+      return [
+        repeat('rotate-right', 4),
+        repeat('flip-horizontal', 2),
+        repeat('flip-vertical', 2),
+        // 左右反転と上下反転を1回ずつ ＝ 180度回転
+        S.fn.composeTransform(S.fn.composeTransform(start, 'flip-horizontal'), 'flip-vertical'),
+        // 右に回してから左右反転 ＝ 左右反転してから左に回す
+        S.fn.composeTransform(S.fn.composeTransform(start, 'rotate-right'), 'flip-horizontal'),
+      ];
+    });
+    expect(r).toEqual([
+      { rotation: 0, flipped: false },
+      { rotation: 0, flipped: false },
+      { rotation: 0, flipped: false },
+      { rotation: 2, flipped: false },
+      { rotation: 3, flipped: true },
+    ]);
+  });
+
+  test('保存・同期された値を確かめる：PNG 以外・壊れた番号・壊れた向きは使わない', async ({ app }) => {
+    const r = await app.run(S =>
+      S.fn.normalizeIconSettings({
+        images: [
+          { id: 'ok', data: 'data:image/png;base64,AAAA', ts: 2 },
+          { id: 'svg', data: 'data:image/svg+xml;base64,AAAA', ts: 1 },
+          { id: '<b>', data: 'data:image/png;base64,AAAA', ts: 1 },
+          { id: 'gone', data: 'data:image/png;base64,AAAA', ts: 1, del: true },
+          { id: 'ok', data: 'data:image/png;base64,BBBB', ts: 3 },
+        ],
+        slots: { open: { id: 'ok', rotation: -1, flipped: 'yes', ts: 5 }, closed: 'broken' },
+      }),
+    );
+    expect(r).toEqual({
+      // 削除の印は画像を持たない。同じ番号は最初の1つだけ。追加した順に並べる
+      images: [
+        { id: 'gone', ts: 1, del: true },
+        { id: 'ok', data: 'data:image/png;base64,AAAA', ts: 2 },
+      ],
+      slots: {
+        open: { id: 'ok', rotation: 3, flipped: false, ts: 5 },
+        closed: { id: null, rotation: 0, flipped: false, ts: 0 },
+      },
+    });
+  });
+
+  test('合わせ方：画像は削除が優先、指定は ⊕⊖ ごとに新しいほう。どちらの端末で合わせても同じ結果', async ({ app }) => {
+    const r = await app.run(S => {
+      const png = 'data:image/png;base64,AAAA',
+        choice = (id: string | null, ts: number, rotation = 0) => ({ id, rotation, flipped: false, ts }),
+        a = {
+          images: [
+            { id: 'x', data: png, ts: 1 },
+            { id: 'y', data: png, ts: 2 },
+          ],
+          slots: { open: choice('x', 10), closed: choice('y', 3) },
+        },
+        b = {
+          images: [
+            { id: 'x', ts: 1, del: true },
+            { id: 'z', data: png, ts: 4 },
+          ],
+          // 同じ時刻のちがう指定も、どちらの端末でも同じほうを選ぶ
+          slots: { open: choice('x', 10, 1), closed: choice('z', 5) },
+        },
+        ab = S.fn.normalizeIconSettings(a),
+        ba = S.fn.normalizeIconSettings(b);
+      S.fn.mergeIconSettings(ab, S.fn.normalizeIconSettings(b));
+      S.fn.mergeIconSettings(ba, S.fn.normalizeIconSettings(a));
+      return { ab, same: S.fn.sameIconSettings(ab, ba), unchanged: S.fn.mergeIconSettings(ab, ba) };
+    });
+    expect(r.same).toBe(true);
+    expect(r.unchanged).toBe(false);
+    expect(r.ab.images.map(i => [i.id, !!i.del])).toEqual([
+      ['x', true],
+      ['y', false],
+      ['z', false],
+    ]);
+    expect(r.ab.slots.closed.id).toBe('z');
+    expect(r.ab.slots.open.rotation).toBe(1);
+  });
+});

@@ -34,14 +34,17 @@
 <p id="settings-sync-status" class="hint sync-status">同期：未接続</p>
 <button id="settings-sync-button" class="sync-button">Googleでログインして同期を始める</button>
 </div>
-<!-- ⊕⊖の画像の画面（設定の「⊕⊖の画像…」で開く。画像はこの端末だけに保存する） -->
+<!-- ⊕⊖の画像の画面（設定の「⊕⊖の画像…」で開く）。⊕⊖ の欄ごとに、ライブラリから選ぶ・新しい画像を使う・回転などができる。
+     下の「画像のライブラリ」で、画像をまとめて追加・削除する。ライブラリと選んだ画像は、同期中はDriveで同期する -->
 <section id="icon-editor" hidden><div class="sheet">
 <h2>⊕⊖の画像</h2>
-<p class="hint">展開・折りたたみのボタン（⊕⊖）に、好きな画像を使えます。透過背景の画像（PNGなど）も使えます。大きな画像は自動で縮小します。この端末だけに保存します。</p>
+<p class="hint">展開・折りたたみのボタン（⊕⊖）に、好きな画像を使えます。透過背景の画像（PNGなど）も使えます。大きな画像は自動で縮小します。画像はライブラリにためておき、⊕⊖ それぞれに選べます。同期中は、ライブラリと選んだ画像をほかの端末にも送ります。</p>
 <div class="icon-slot" data-slot="closed">
 <h3>折りたたみのとき（⊕）</h3>
 <div class="icon-previews"><span class="icon-preview" aria-hidden="true"><span class="icon-preview-image">⊕</span></span><span class="toggle icon-sample" aria-hidden="true">⊕</span><span class="hint">← 実際の大きさ</span></div>
-<label class="icon-upload">画像を選ぶ<input type="file" class="icon-file" accept="image/*"></label>
+<div class="icon-choose-row"><button class="icon-choose" aria-expanded="false">ライブラリから選ぶ</button><label class="icon-upload">新しい画像を使う<input type="file" class="icon-file" accept="image/*"></label></div>
+<!-- ライブラリの画像の一覧（「ライブラリから選ぶ」で開く。中身はJSが描く） -->
+<div class="icon-picker" hidden></div>
 <div class="icon-actions">
 <button data-icon-action="rotate-left">↺ 左に回す</button><button data-icon-action="rotate-right">↻ 右に回す</button><button data-icon-action="flip-horizontal">⇋ 左右反転</button><button data-icon-action="flip-vertical">⇅ 上下反転</button>
 <button data-icon-action="copy">展開したときの画像をコピー</button><button data-icon-action="reset">元の記号（⊕）に戻す</button>
@@ -50,11 +53,20 @@
 <div class="icon-slot" data-slot="open">
 <h3>展開したとき（⊖）</h3>
 <div class="icon-previews"><span class="icon-preview" aria-hidden="true"><span class="icon-preview-image">⊖</span></span><span class="toggle icon-sample" aria-hidden="true">⊖</span><span class="hint">← 実際の大きさ</span></div>
-<label class="icon-upload">画像を選ぶ<input type="file" class="icon-file" accept="image/*"></label>
+<div class="icon-choose-row"><button class="icon-choose" aria-expanded="false">ライブラリから選ぶ</button><label class="icon-upload">新しい画像を使う<input type="file" class="icon-file" accept="image/*"></label></div>
+<!-- ライブラリの画像の一覧（「ライブラリから選ぶ」で開く。中身はJSが描く） -->
+<div class="icon-picker" hidden></div>
 <div class="icon-actions">
 <button data-icon-action="rotate-left">↺ 左に回す</button><button data-icon-action="rotate-right">↻ 右に回す</button><button data-icon-action="flip-horizontal">⇋ 左右反転</button><button data-icon-action="flip-vertical">⇅ 上下反転</button>
 <button data-icon-action="copy">折りたたみのときの画像をコピー</button><button data-icon-action="reset">元の記号（⊖）に戻す</button>
 </div>
+</div>
+<!-- 画像のライブラリ（追加した画像の一覧。中身はJSが描く） -->
+<div class="icon-library-box">
+<h3>画像のライブラリ</h3>
+<p class="hint">ここに追加した画像は、⊕⊖ のどちらにも「ライブラリから選ぶ」で使えます（最大20枚）。</p>
+<div id="icon-library"></div>
+<label class="icon-upload">画像を追加（まとめて選べます）<input type="file" id="icon-library-file" accept="image/*" multiple></label>
 </div>
 <p id="icon-message" role="status"></p>
 <div class="import-actions"><button id="icon-editor-close">閉じる</button></div>

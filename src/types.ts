@@ -152,6 +152,41 @@ export interface IndexDoc {
   books: Entry[];
 }
 
+/**
+ * ⊕⊖ の画像のライブラリの1枚（この端末に保存し、Driveの icons.json で同期する）。
+ * 画像は追加したあと変わらない（回転・反転は、使う側の IconChoice に持つ）。削除しても印（del）だけ残し、
+ * ほかの端末の古い内容と合わせたときに、削除した画像が生き返らないようにする
+ */
+export interface IconImage {
+  /** 画像の番号（端末ごとにでたらめに作るので、端末どうしで重ならない） */
+  id: string;
+  /** 縮小したPNGの data URL（削除した画像にはない） */
+  data?: string;
+  /** 追加した時刻（ライブラリの並び順） */
+  ts: number;
+  /** 削除した印 */
+  del?: boolean;
+}
+
+/** ⊕ または ⊖ に使う画像の指定。ライブラリの元の画像は変えず、向きはここに持つ */
+export interface IconChoice {
+  /** ライブラリの画像の番号（null：元の記号） */
+  id: string | null;
+  /** 右回りの回転（90度の何倍か。0〜3） */
+  rotation: number;
+  /** 回転の前に左右反転する */
+  flipped: boolean;
+  /** 指定を変えた時刻（同期で、端末どうしの指定がちがうときは新しいほうを使う） */
+  ts: number;
+}
+
+/** ⊕⊖ の画像の設定の全体（この端末の保存と、Driveに送る内容は同じ形） */
+export interface IconSettings {
+  images: IconImage[];
+  /** open：展開したとき（⊖ の代わり）、closed：折りたたみのとき（⊕ の代わり） */
+  slots: Record<'open' | 'closed', IconChoice>;
+}
+
 /** Driveから読んだ内容（Firestore風の形） */
 export interface Snapshot<T> {
   exists: boolean;
