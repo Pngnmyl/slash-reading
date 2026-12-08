@@ -336,6 +336,41 @@ test('効果音：分割は紙を切る音、展開・折りたたみはペー�
   expect(await sounds()).toHaveLength(4);
 });
 
+test('展開・折りたたみの音は、分割の音と同じくらいの大きさで鳴る', async ({ app }) => {
+  // 実際に音を作って（録音用の再生部品で）大きさを測る。
+  // 大きさ：50ミリ秒ずつの区切りのうち、いちばん大きい区切りの実効値。音はでたらめな雑音から作るので、20回の平均で比べる
+  const loudness = await app.page.evaluate(async () => {
+    const rate = 44100,
+      fn = window.SLR!.fn;
+    const measure = async (play: (ac: AudioContext) => void) => {
+      let sum = 0;
+      for (let n = 0; n < 20; n++) {
+        const ac = new OfflineAudioContext(1, rate * 0.5, rate);
+        play(ac as unknown as AudioContext);
+        const d = (await ac.startRendering()).getChannelData(0),
+          W = Math.floor(rate * 0.05);
+        let best = 0;
+        for (let s = 0; s + W <= d.length; s += Math.floor(W / 4)) {
+          let e = 0;
+          for (let i = s; i < s + W; i++) e += d[i] * d[i];
+          best = Math.max(best, Math.sqrt(e / W));
+        }
+        sum += best;
+      }
+      return sum / 20;
+    };
+    return {
+      cut: await measure(ac => fn.cutSound(ac)),
+      open: await measure(ac => fn.pageTurnSound(ac, true)),
+      close: await measure(ac => fn.pageTurnSound(ac, false)),
+    };
+  });
+  for (const page of [loudness.open, loudness.close]) {
+    expect(page / loudness.cut).toBeGreaterThan(0.8);
+    expect(page / loudness.cut).toBeLessThan(1.25);
+  }
+});
+
 test('英文・訳・見出し・名前に入ったタグは、文字のまま表示され、実行されない', async ({ app }) => {
   const evil = '<img src=x onerror="window.__xss=1">';
   await app.page.evaluate(evil => {
