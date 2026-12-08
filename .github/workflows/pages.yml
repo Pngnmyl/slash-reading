@@ -1,4 +1,4 @@
-# 公開：main に push するたびに、src/*.ts を js/*.js に変換して、GitHub Pages に公開する
+# 公開：main に push するたびに、src/*.ts を js/*.js に変換し、自動テストに合格したら GitHub Pages に公開する
 # （GitHub の Settings → Pages → Source を「GitHub Actions」にしておくこと）
 name: Pages
 
@@ -29,6 +29,10 @@ jobs:
       - run: npm ci
       # 型のチェックと変換（型の誤りがあれば、ここで止まり、公開されない）
       - run: npm run build
+      # 自動テスト（1つでも失敗すれば、ここで止まり、公開されない）
+      - run: npx tsc -p tests
+      - run: npx playwright install --with-deps chromium
+      - run: npx playwright test
       # 公開するファイルだけを集める（ファイルを増やしたときは、ここと sw.js の FILES に追加する）
       - name: Collect site files
         run: |

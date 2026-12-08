@@ -1,7 +1,7 @@
 // 共有の状態（ST）と、リーディングリストの保存・読み込み、ブロック列の検証
 import { syncUI } from './reader.js';
 import { $ } from './util.js';
-import type { Block, Cfg, Collection, Entry, Plan, Press, SavedBook, Sentence, SentenceSource, SheetSrc, TokenResponse, UndoEntry } from './types.js';
+import type { Block, Cfg, Collection, Entry, Plan, Press, SavedBook, Sentence, SentenceSource, SheetSrc, Timer, TokenResponse, UndoEntry } from './types.js';
 import type { DDoc } from './sync.js';
 
 /** 共有の状態の型（各項目の意味は、下の ST の説明を参照） */
@@ -19,7 +19,7 @@ export interface State {
   R: UndoEntry[];
   P: Press | null;
   AC: AudioContext | undefined;
-  NT: number;
+  NT: Timer | 0;
   IR: number;
   RAW: string[][];
   PL: Plan | null;
@@ -29,7 +29,7 @@ export interface State {
   REF: DDoc | null;
   READY: boolean;
   LAST: string;
-  pend: number | null;
+  pend: Timer | null;
   GONE: boolean;
   AUTO: string;
   SORTM: boolean;
@@ -42,7 +42,7 @@ export interface State {
   IREADY: boolean;
   IL: string;
   UNSUB: (() => void) | null;
-  TN: number;
+  TN: Timer | 0;
   TK: string | null;
   TKX: number;
   TC: GisTokenClient | null;

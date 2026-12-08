@@ -10,7 +10,9 @@
     "outDir": "js",
     "newLine": "lf",
     "noEmitOnError": true,
-    "skipLibCheck": true
+    "skipLibCheck": true,
+    // Node.js の型（テスト用）を、アプリのコードに混ぜない
+    "types": []
   },
   "include": ["src"]
 }

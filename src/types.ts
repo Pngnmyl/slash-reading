@@ -142,6 +142,9 @@ export interface Snapshot<T> {
 /** 元に戻す履歴の1操作（変わった文ごとに、変更前 f と変更後 t のブロック列をJSONで持つ） */
 export type UndoEntry = { i: number; x: string; f: string; t: string }[];
 
+/** タイマーの番号（ブラウザでは数値。テストの型チェックでは Node.js の型になるため、setTimeout の戻り値の型で表す） */
+export type Timer = ReturnType<typeof setTimeout>;
+
 /** 押している・ドラッグ中のブロック */
 export interface Press {
   el: HTMLElement;
@@ -162,7 +165,7 @@ export interface Press {
   /** 直前のブロックに重ねている（再結合） */
   mg: boolean;
   /** 長押しのタイマー */
-  tm?: number;
+  tm?: Timer;
 }
 
 /** 取り込みの1行 */

@@ -2,6 +2,7 @@
 import { ST } from './state.js';
 import { lateToken } from './sync.js';
 import { $ } from './util.js';
+import type { Timer } from './types.js';
 export const GID = '253445604098-2ft9usle3v44ob68854b2ln3m3i3jefb.apps.googleusercontent.com',
   GSC = 'https://www.googleapis.com/auth/spreadsheets.readonly https://www.googleapis.com/auth/drive.appdata';
 export const gst = () => {
@@ -42,7 +43,7 @@ export function gtok(): Promise<string> {
           ),
       }));
     if (ST.TNG) ST.TNG(new Error(SUP)); // 前の要求は打ち切る（遅れて完了しても、トークンは下のTCBで受け取る）
-    let tm = 0,
+    let tm: Timer | 0 = 0,
       done = false;
     const fin = (t: string | null, er?: Error) => {
         clearTimeout(tm);

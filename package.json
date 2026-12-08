@@ -4,9 +4,12 @@
   "type": "module",
   "scripts": {
     "build": "tsc -p .",
-    "check": "tsc -p . --noEmit"
+    "check": "tsc -p . --noEmit && tsc -p tests",
+    "test": "npm run build && playwright test"
   },
   "devDependencies": {
+    "@playwright/test": "1.63.0",
+    "@types/node": "22.20.7",
     "typescript": "6.0.3"
   }
 }

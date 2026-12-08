@@ -1,0 +1,302 @@
+// 本の画面のテスト：展開、分割、ドラッグ、再結合、戻す・進む、ページめくり、検索、設定、表示の安全性
+import { test, expect, EN } from './helpers';
+
+const SAMPLE = 'サンプル（英文3文）';
+
+test('初めて開くとサンプルがあり、開くと3文が折りたたまれて並ぶ', async ({ app }) => {
+  expect(await app.listNames()).toEqual([SAMPLE]);
+  await app.openBook(SAMPLE);
+  await expect(app.page.locator('#list .sn')).toHaveCount(3);
+  await expect(app.page.locator('#list .sn.open')).toHaveCount(0);
+  await expect(app.sentence(0).locator('.flat')).toHaveText(
+    'I think that he will come to the party tomorrow if the weather is fine.',
+  );
+});
+
+test('⊕で展開、⊖で折りたたむ（読み上げ名も切り替わる）', async ({ app }) => {
+  await app.openBook(SAMPLE);
+  const tg = app.sentence(1).locator('.tg');
+  await expect(tg).toHaveAttribute('aria-label', '展開する');
+  await tg.click();
+  await expect(app.sentence(1)).toHaveClass(/\bopen\b/);
+  await expect(app.sentence(1).locator('.tg')).toHaveAttribute('aria-label', '折りたたむ');
+  await expect(app.sentence(1).locator('.blk')).toHaveCount(1);
+  await app.sentence(1).locator('.tg').click();
+  await expect(app.sentence(1)).not.toHaveClass(/\bopen\b/);
+  // 最後に展開した文に印が付く（ほかの文からは外れる）
+  await app.expand(2);
+  await app.expand(0);
+  await expect(app.page.locator('#list .sn.last')).toHaveCount(1);
+  await expect(app.sentence(0)).toHaveClass(/\blast\b/);
+});
+
+test.describe('分割・ドラッグ・再結合', () => {
+  test.beforeEach(async ({ app }) => {
+    await app.importNew('分割の練習', EN.join('\n'));
+    await app.expand(0);
+  });
+
+  test('単語をタップすると、その前で分割し、後ろは1段深くなる', async ({ app }) => {
+    // 「The quick brown | fox jumps | over the lazy dog.」
+    await app.split(0, 3);
+    expect(await app.blocks(0)).toEqual([
+      [0, 3, 0],
+      [3, 9, 1],
+    ]);
+    await app.split(0, 5);
+    expect(await app.blocks(0)).toEqual([
+      [0, 3, 0],
+      [3, 5, 1],
+      [5, 9, 2],
+    ]);
+    await expect(app.sentence(0).locator('.blk')).toHaveCount(3);
+    await expect(app.block(0, 2)).toHaveAttribute('data-d', '2');
+    await expect(app.block(0, 2)).toHaveText('over the lazy dog.');
+    // ブロックの先頭の単語をタップしても、何も変わらない
+    await app.split(0, 5);
+    expect(await app.blocks(0)).toHaveLength(3);
+    // 1文の変更でも、ほかの文はそのまま
+    expect(await app.blocks(1)).toEqual([[0, 10, 0]]);
+  });
+
+  test('ドラッグ：左へ動かすと浅く、右へ動かすと深くなる（直前より2段以上は深くならない）', async ({ app }) => {
+    await app.split(0, 3);
+    await app.split(0, 5);
+    await app.drag(0, 2, -60);
+    expect(await app.blocks(0)).toEqual([
+      [0, 3, 0],
+      [3, 5, 1],
+      [5, 9, 1],
+    ]);
+    await app.drag(0, 2, 60);
+    expect((await app.blocks(0)).map(b => b[2])).toEqual([0, 1, 2]);
+    await app.drag(0, 2, 60);
+    expect((await app.blocks(0)).map(b => b[2])).toEqual([0, 1, 2]);
+    // 子のブロックも一緒に浅くなる
+    await app.drag(0, 1, -60);
+    expect((await app.blocks(0)).map(b => b[2])).toEqual([0, 0, 1]);
+    // 少し動かしただけでは変わらない
+    await app.drag(0, 2, 10);
+    expect((await app.blocks(0)).map(b => b[2])).toEqual([0, 0, 1]);
+  });
+
+  test('直前のブロックに重ねると、再結合する', async ({ app }) => {
+    await app.split(0, 3);
+    await app.split(0, 5);
+    await app.merge(0, 2);
+    expect(await app.blocks(0)).toEqual([
+      [0, 3, 0],
+      [3, 9, 1],
+    ]);
+    await app.merge(0, 1);
+    expect(await app.blocks(0)).toEqual([[0, 9, 0]]);
+  });
+
+  test('戻す・進む（ボタンと Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y）', async ({ app }) => {
+    const un = app.page.locator('#un'),
+      re = app.page.locator('#re');
+    await expect(un).toBeDisabled();
+    await app.split(0, 3);
+    await app.split(0, 5);
+    await expect(un).toBeEnabled();
+    await un.click();
+    expect(await app.blocks(0)).toHaveLength(2);
+    await app.page.keyboard.press('Control+z');
+    expect(await app.blocks(0)).toHaveLength(1);
+    await expect(un).toBeDisabled();
+    await expect(re).toBeEnabled();
+    await app.page.keyboard.press('Control+Shift+z');
+    expect(await app.blocks(0)).toHaveLength(2);
+    await app.page.keyboard.press('Control+y');
+    expect(await app.blocks(0)).toHaveLength(3);
+    await expect(re).toBeDisabled();
+    // 新しい操作をすると、進む履歴は消える
+    await un.click();
+    await app.split(0, 7);
+    await expect(re).toBeDisabled();
+  });
+
+  test('折りたたんだ文の操作を戻すと、展開して見せる', async ({ app }) => {
+    await app.split(0, 3);
+    await app.sentence(0).locator('.tg').click();
+    await expect(app.sentence(0)).not.toHaveClass(/\bopen\b/);
+    await app.page.locator('#un').click();
+    await expect(app.sentence(0)).toHaveClass(/\bopen\b/);
+    expect(await app.blocks(0)).toEqual([[0, 9, 0]]);
+  });
+
+  test('分割は保存され、再読み込みしても残る', async ({ app }) => {
+    await app.split(0, 3);
+    await app.drag(0, 1, -60);
+    await app.reload();
+    await app.openBook('分割の練習');
+    expect(await app.state(0)).toMatchObject({
+      open: true,
+      b: [
+        [0, 3, 0],
+        [3, 9, 0],
+      ],
+    });
+  });
+});
+
+test('一覧画面で Ctrl+Z を押しても、エラーにならない', async ({ app }) => {
+  await app.openBook(SAMPLE);
+  await app.expand(0);
+  await app.split(0, 3);
+  await app.backToList();
+  await app.page.keyboard.press('Control+z');
+  await expect(app.page.locator('#top')).toBeVisible();
+});
+
+test('名前の入力中は、Ctrl+Z をアプリが横取りしない', async ({ app }) => {
+  await app.openBook(SAMPLE);
+  await app.expand(0);
+  await app.split(0, 3);
+  await app.page.locator('#st').click();
+  await app.page.locator('#im-open').click();
+  await app.page.locator('#im-n').fill('新しい名前');
+  await app.page.locator('#im-n').press('Control+z');
+  expect(await app.run(S => S.st.U.length)).toBe(1);
+});
+
+test('ページめくり：▶で和訳の列、「元の英文に戻る」で英文。戻す操作をすると英文の表示に戻る', async ({ app }) => {
+  await app.openBook(SAMPLE);
+  await app.expand(0);
+  await app.split(0, 3);
+  await app.sentence(0).locator('.pgb[data-d="1"]').click();
+  await expect(app.sentence(0).locator('.cn')).toContainText('和訳');
+  await expect(app.sentence(0).locator('.ct')).toHaveText('彼は、天気がよければ明日パーティーに来ると思います。');
+  // 最後の列では ▶ は押せず、フォーカスは ◀ に移る
+  await expect(app.sentence(0).locator('.pgb[data-d="1"]')).toBeDisabled();
+  await expect(app.sentence(0).locator('.pgb[data-d="-1"]')).toBeFocused();
+  await app.sentence(0).locator('.bk').click();
+  await expect(app.sentence(0).locator('.blk')).toHaveCount(2);
+  // 和訳の表示中に「戻す」と、英文の表示に切り替わる
+  await app.sentence(0).locator('.pgb[data-d="1"]').click();
+  await app.page.locator('#un').click();
+  await expect(app.sentence(0).locator('.blk')).toHaveCount(1);
+});
+
+test('検索モード：単語が辞書へのリンクになり、タップしても分割しない', async ({ app }) => {
+  await app.openBook(SAMPLE);
+  await app.page.locator('#fd').click();
+  await expect(app.page.locator('#fd')).toHaveAttribute('aria-pressed', 'true');
+  await expect(app.page.locator('#ms')).toHaveText('単語をタップすると、辞書で検索します');
+  const link = app.sentence(0).locator('a.w').last();
+  await expect(link).toHaveAttribute(
+    'href',
+    'https://www.oxfordlearnersdictionaries.com/search/english/?q=fine',
+  );
+  await expect(link).toHaveAttribute('target', '_blank');
+  await expect(link).toHaveAttribute('rel', /noopener/);
+  // 展開した文の単語をタップ：辞書が別のタブで開き、分割はせず、検索モードは終わる
+  await app.expand(0);
+  const [popup] = await Promise.all([
+    app.page.waitForEvent('popup'),
+    app.sentence(0).locator('.blk a.w[data-i="3"]').click(),
+  ]);
+  expect(popup.url()).toContain('?q=he');
+  await popup.close();
+  await expect(app.page.locator('#fd')).toHaveAttribute('aria-pressed', 'false');
+  expect(await app.blocks(0)).toHaveLength(1);
+});
+
+test('設定は再読み込みしても残り、壊れた値は範囲内に直す', async ({ app }) => {
+  await app.openBook(SAMPLE);
+  await app.page.locator('#st').click();
+  await expect(app.page.locator('#pn')).toBeVisible();
+  await app.page.locator('#o-snd').uncheck();
+  await app.page.locator('#o-fx').uncheck();
+  await app.page.locator('#o-ind').fill('36');
+  await app.page.locator('#o-fs').fill('22');
+  const css = () =>
+    app.page.evaluate(() => {
+      const s = document.documentElement.style;
+      return [s.getPropertyValue('--ind'), s.getPropertyValue('--fs')];
+    });
+  expect(await css()).toEqual(['36px', '22px']);
+  await app.reload();
+  expect(await css()).toEqual(['36px', '22px']);
+  await expect(app.page.locator('#o-snd')).not.toBeChecked();
+  await expect(app.page.locator('#o-fx')).not.toBeChecked();
+  await expect(app.page.locator('#o-ind')).toHaveValue('36');
+  // 壊れた値
+  await app.page.evaluate(() => localStorage.setItem('slr-opt', JSON.stringify({ ind: 999, fs: 'abc', snd: 0 })));
+  await app.reload();
+  expect(await css()).toEqual(['48px', '18px']);
+  await expect(app.page.locator('#o-snd')).toBeChecked();
+});
+
+test('設定の外を押すと、設定が閉じる', async ({ app }) => {
+  await app.openBook(SAMPLE);
+  await app.page.locator('#st').click();
+  await expect(app.page.locator('#pn')).toBeVisible();
+  await expect(app.page.locator('#st')).toHaveAttribute('aria-expanded', 'true');
+  await app.page.locator('#bt').click();
+  await expect(app.page.locator('#pn')).toBeHidden();
+  await expect(app.page.locator('#st')).toHaveAttribute('aria-expanded', 'false');
+});
+
+test('効果音：分割すると1回鳴り、オフにすると鳴らない', async ({ device }) => {
+  const app = await device({ open: false });
+  // 音を出す部品を、鳴った回数を数えるだけのものに置き換える
+  await app.page.addInitScript(() => {
+    const w = window as unknown as { __beeps: number; AudioContext: unknown };
+    w.__beeps = 0;
+    const node = () => ({ connect: (n: unknown) => n, start: () => w.__beeps++ });
+    const param = { value: 0, setValueAtTime() {}, exponentialRampToValueAtTime() {} };
+    w.AudioContext = class {
+      state = 'running';
+      currentTime = 0;
+      sampleRate = 8000;
+      destination = {};
+      resume = () => Promise.resolve();
+      createBuffer = (_c: number, n: number) => ({ getChannelData: () => new Float32Array(Math.floor(n)) });
+      createBufferSource = () => ({ ...node(), buffer: null });
+      createBiquadFilter = () => ({ ...node(), type: '', Q: { ...param }, frequency: { ...param } });
+      createGain = () => ({ ...node(), gain: { ...param } });
+    };
+  });
+  await app.goto();
+  const beeps = () => app.page.evaluate(() => (window as unknown as { __beeps: number }).__beeps);
+  await app.openBook(SAMPLE);
+  await app.expand(0);
+  await app.split(0, 3);
+  await expect.poll(beeps).toBe(1);
+  await app.page.locator('#st').click();
+  await app.page.locator('#o-snd').uncheck();
+  await app.page.locator('#st').click();
+  await app.split(0, 6);
+  expect(await app.blocks(0)).toHaveLength(3);
+  expect(await beeps()).toBe(1);
+});
+
+test('英文・訳・見出し・名前に入ったタグは、文字のまま表示され、実行されない', async ({ app }) => {
+  const evil = '<img src=x onerror="window.__xss=1">';
+  await app.page.evaluate(evil => {
+    localStorage.setItem('slr-idx', JSON.stringify([{ id: 'x', name: 'Book ' + evil, n: 1, cd: 1, ts: 1 }]));
+    localStorage.setItem(
+      'slr-b-x',
+      JSON.stringify({
+        CFG: { en: 0, id: -1, disp: [0], head: [evil] },
+        LU: 1,
+        LS: 0,
+        LT: 0,
+        S: [{ t: 'Hello ' + evil + ' & more', id: '', x: [evil], b: [], u: 0, v: 0, open: false }],
+      }),
+    );
+  }, evil);
+  await app.reload();
+  await expect(app.page.locator('#tl .bo b')).toHaveText('Book ' + evil);
+  await app.openBook('Book');
+  await expect(app.sentence(0).locator('.flat')).toHaveText('Hello ' + evil + ' & more');
+  await app.expand(0);
+  await app.sentence(0).locator('.pgb[data-d="1"]').click();
+  await expect(app.sentence(0).locator('.ct')).toHaveText(evil);
+  await expect(app.sentence(0).locator('.cn')).toContainText(evil);
+  await app.page.locator('#fd').click();
+  await app.page.waitForTimeout(300);
+  expect(await app.page.evaluate(() => (window as unknown as { __xss?: number }).__xss)).toBeUndefined();
+  await expect(app.page.locator('#list img')).toHaveCount(0);
+});
