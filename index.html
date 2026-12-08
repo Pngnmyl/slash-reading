@@ -321,7 +321,7 @@ function remoteIdx(snap){
 // 一覧の合わせ込み：項目ごとに更新時刻（ts）の新しいほうを採用し、最後に読んだ時刻（rd）は大きいほう。何か変わればtrue
 // 一覧が外（ほかのタブ・端末）から変わったあと：開いている本が削除されていれば、知らせて一覧へ戻す。
 // 名前の入力中・移動先の選択中は、入力が消えないよう描き直さない（保存・取消・移動のときに最新を描く）
-function afterIdx(){if(CUR&&(ent(CUR)||{}).del){showTop();topNote('開いていたリーディングリストは、ほかの画面で削除されました。');return}if(!$('#top').hidden){if(!(RN||MV))renderTop()}else{const b=ent(CUR);if(b)$('#bt').textContent=b.name}}
+function afterIdx(){if(CUR&&(ent(CUR)||{}).del){$('#im').hidden=true;PL=null;showTop();topNote('開いていたリーディングリストは、ほかの画面で削除されました。');return}if(!$('#top').hidden){if(!(RN||MV))renderTop()}else{const b=ent(CUR);if(b)$('#bt').textContent=b.name}}
 let TN=0;function topNote(m){clearTimeout(TN);$('#tnote').textContent=m;TN=setTimeout(()=>{$('#tnote').textContent=''},8000)}
 function mergeIdx(books){const m=new Map(IDX.map(b=>[b.id,b]));let c=false;books.forEach(b=>{if(!b||!b.id)return;const o=m.get(b.id),rd=Math.max(o&&o.rd||0,b.rd||0);if(!o||(b.ts||0)>(o.ts||0)){m.set(b.id,b);c=true}const w=m.get(b.id);if(rd&&w.rd!==rd){w.rd=rd;c=true}});IDX=[...m.values()];return c}
 const ent=id=>IDX.find(b=>b.id===id);
