@@ -116,8 +116,8 @@ a.w{color:inherit;text-decoration:underline dotted var(--acc);-webkit-touch-call
 <button id="gs-go" hidden>このシートを読み込む</button>
 <p id="gs-m" role="status"></p></fieldset>
 <label id="im-nl">リーディングリストの名前<input type="text" id="im-n" placeholder="例：英文リーディング 第1章"></label>
-<textarea id="im-t" rows="5" placeholder="ここに貼り付け"></textarea>
-<input type="file" id="im-f" accept=".csv,.tsv,.txt">
+<textarea id="im-t" rows="5" placeholder="ここに貼り付け" aria-label="貼り付け欄（スプレッドシートの範囲やCSVの内容）"></textarea>
+<label>ファイルから読み込む<input type="file" id="im-f" accept=".csv,.tsv,.txt"></label>
 <label>区切り文字<select id="im-dl"><option value="">自動</option><option value="&#9;">タブ</option><option value=",">カンマ</option><option value="n">なし（1行が1文）</option></select></label>
 <p id="im-dh" class="hint" role="status"></p>
 <label><input type="checkbox" id="im-h" checked> 1行目は見出し</label>
@@ -128,8 +128,8 @@ a.w{color:inherit;text-decoration:underline dotted var(--acc);-webkit-touch-call
 </div></section>
 <nav id="bar" hidden>
 <button id="bl" aria-label="リーディングリスト一覧">一覧</button>
-<button id="un" aria-label="元に戻す">↶ 戻す</button>
-<button id="re" aria-label="やり直す">↷ 進む</button>
+<button id="un" aria-label="戻す（元に戻す）">↶ 戻す</button>
+<button id="re" aria-label="進む（やり直す）">↷ 進む</button>
 <button id="fd" aria-pressed="false">検索</button>
 <button id="st" aria-expanded="false">設定</button>
 </nav>
@@ -226,9 +226,10 @@ addEventListener('resize',()=>fit());
 // 設定はこの端末のブラウザにだけ保存する（同期はしない）
 function saveO(){try{localStorage.setItem('slr-opt',JSON.stringify({snd:O.snd,fx:O.fx,ind:O.ind,fs:O.fs}))}catch(e){}}
 function setFs(v){O.fs=v;document.documentElement.style.setProperty('--fs',v+'px')}
-try{const o=JSON.parse(localStorage.getItem('slr-opt'))||{},num=(v,a,b,d)=>Number.isFinite(+v)&&v!==null&&v!==''?Math.min(b,Math.max(a,+v)):d;
- O.snd=o.snd!==false;O.fx=o.fx!==false;O.ind=num(o.ind,12,48,24);setFs(num(o.fs,14,32,18))}catch(e){}
-$('#o-snd').checked=O.snd;$('#o-fx').checked=O.fx;$('#o-ind').value=O.ind;$('#o-fs').value=O.fs||18;
+function applyO(o){o=o&&typeof o==='object'?o:{};const num=(v,a,b,d)=>Number.isFinite(+v)&&v!==null&&v!==''?Math.min(b,Math.max(a,+v)):d;
+ O.snd=o.snd!==false;O.fx=o.fx!==false;O.ind=num(o.ind,12,48,24);setFs(num(o.fs,14,32,18));
+ $('#o-snd').checked=O.snd;$('#o-fx').checked=O.fx;$('#o-ind').value=O.ind;$('#o-fs').value=O.fs}
+{let o=null;try{o=JSON.parse(localStorage.getItem('slr-opt'))}catch(e){}applyO(o)}
 $('#o-snd').onchange=e=>{O.snd=e.target.checked;saveO()};
 $('#o-fx').onchange=e=>{O.fx=e.target.checked;saveO()};
 let IR=0;
@@ -271,7 +272,12 @@ $('#im-open').onclick=()=>{NEWM=false;FF=false;HT=false;$('#im-dl').value='';gsP
 $('#im-x').onclick=()=>{$('#im').hidden=true};
 $('#im-t').oninput=e=>{SRC=null;if(/paste|drop|cut/i.test(e.inputType||'')){$('#im-dl').value='';FF=false;HT=false}read()};$('#im-h').onchange=()=>{HT=true;read()};$('#im-dl').onchange=read;$('#im-go').onclick=plan;$('#im-ok').onclick=apply;
 $('#im-m').onchange=()=>{$('#im-ok').hidden=true;PL=null};
-$('#im-f').onchange=e=>{const f=e.target.files[0];if(!f)return;setTimeout(()=>{e.target.value=''},0);f.arrayBuffer().then(b=>{SRC=null;FF=true;HT=false;$('#im-dl').value='';let t;try{t=new TextDecoder('utf-8',{fatal:true}).decode(b)}catch(x){t=new TextDecoder('shift_jis').decode(b)}$('#im-t').value=t;{const n=$('#im-n'),nm=f.name.replace(/\.[^.]+$/,'');if(!n.value||n.value===AUTO)n.value=AUTO=nm}read()})};
+// 文字コードの判定：先頭の印（BOM）でUTF-16（LE/BE）、印がなくてもUTF-16らしい並びならUTF-16。それ以外はUTF-8、だめならShift_JIS
+function decodeText(buf){const u=new Uint8Array(buf),D=(e,o)=>new TextDecoder(e,o).decode(buf);
+ if(u[0]===0xFF&&u[1]===0xFE)return D('utf-16le');if(u[0]===0xFE&&u[1]===0xFF)return D('utf-16be');
+ if(u.length>=4&&u[0]&&!u[1]&&u[2]&&!u[3])return D('utf-16le');if(u.length>=4&&!u[0]&&u[1]&&!u[2]&&u[3])return D('utf-16be');
+ try{return D('utf-8',{fatal:true})}catch(e){return D('shift_jis')}}
+$('#im-f').onchange=e=>{const f=e.target.files[0];if(!f)return;setTimeout(()=>{e.target.value=''},0);f.arrayBuffer().then(b=>{SRC=null;FF=true;HT=false;$('#im-dl').value='';$('#im-t').value=decodeText(b);{const n=$('#im-n'),nm=f.name.replace(/\.[^.]+$/,'');if(!n.value||n.value===AUTO)n.value=AUTO=nm}read()})};
 let REF=null,READY=false,LAST='',pend=null;
 const MAXP=2000000; // 同期データの上限（文字数）。端末の保存容量に合わせた値
 function rdr(n=0){if(P&&n<15)setTimeout(()=>rdr(n+1),400);else render()} // 押している間は描き直さない（最長約6秒）
@@ -293,15 +299,27 @@ function remote(snap){
  else if((d.lu||0)<LU){LAST='';push()}
  else{d.lib.forEach((r,i)=>{const s=S[i];if(s&&s.t===r.t){if((r.u||0)>s.u){if(P&&P.s===i){clearTimeout(P.tm);P=null}s.b=vb(r.b,s.w.length);s.u=r.u}if((r.v||0)>(s.v||0)||((r.v||0)===(s.v||0)&&r.o&&!s.open)){s.open=!!r.o;s.v=r.v||0}}});setSync('同期済み');rdr()}
 }
+// 同じ端末のほかのタブが保存した本を合わせる。取り込みが新しければ丸ごと採用、同じなら文ごとに新しいほう
+function fromTab(j){if(!j||!Array.isArray(j.S))return;const lt=(j.LT||0)>LT;if(lt){LS=j.LS||0;LT=j.LT}
+ if((j.LU||0)>LU){if(P){clearTimeout(P.tm);P=null}S=j.S.map(r=>{const s=mk(r);s.b=vb(r.b,s.w.length);s.u=r.u||0;s.open=!!r.open;s.v=r.v||0;return s});CFG=j.CFG||CFG;LU=j.LU;U=[];R=[];render();return}
+ if((j.LU||0)<LU){if(lt)markLast();return}
+ const ch=[];j.S.forEach((r,i)=>{const s=S[i];if(!s||!r||s.t!==r.t)return;let c=false;if((r.u||0)>s.u){if(P&&P.s===i){clearTimeout(P.tm);P=null}s.b=vb(r.b,s.w.length);s.u=r.u;c=true}if((r.v||0)>(s.v||0)){s.open=!!r.open;s.v=r.v;c=true}if(c)ch.push(i)});
+ if(ch.length)renderS(ch);else if(lt)markLast()}
+addEventListener('storage',e=>{if(!e.newValue)return;let j;try{j=JSON.parse(e.newValue)}catch(x){return}
+ if(e.key==='slr-idx'&&Array.isArray(j)){if(mergeIdx(j)){fixIdx();saveIdx();if(!$('#top').hidden)renderTop();else{const b=ent(CUR);if(b)$('#bt').textContent=b.name}}}
+ else if(CUR&&e.key==='slr-b-'+CUR)fromTab(j);
+ else if(e.key==='slr-opt'){applyO(j);if(CUR)rdr();else fit()}});
 let GONE=false,AUTO='',SORTM=false,RN=null,CURF='root',MV=null,NEWM=false,COL=null,IREF=null,IREADY=false,IL='',UNSUB=null;
 function saveIdx(){try{localStorage.setItem('slr-idx',JSON.stringify(IDX));if(SI){SI=false;showSF()}}catch(e){saveFail('i')}pushIdx()}
 function pushIdx(){if(!IREF||!IREADY)return;const p=JSON.stringify(IDX);if(p===IL)return;IL=p;IREF.set({books:JSON.parse(p)}).catch(()=>{IL=''})}
 function remoteIdx(snap){
  if(snap.metadata.hasPendingWrites)return;
  IREADY=true;setSync('同期済み');
- if(snap.exists&&Array.isArray(snap.data().books)){const m=new Map(IDX.map(b=>[b.id,b]));snap.data().books.forEach(b=>{const o=m.get(b.id),rd=Math.max(o&&o.rd||0,b.rd||0);if(!o||(b.ts||0)>(o.ts||0))m.set(b.id,b);if(rd)m.get(b.id).rd=rd});IDX=[...m.values()];fixIdx();if(!GONE){GONE=true;IDX.filter(b=>b.del&&b.k!=='f'&&!b.gone).forEach(b=>COL.doc(b.id==='main'?'library':'b-'+b.id).delete().then(()=>{b.gone=true;try{localStorage.setItem('slr-idx',JSON.stringify(IDX))}catch(e){}}).catch(()=>{}))}IDX.filter(b=>b.del&&b.id!==CUR).forEach(b=>{try{localStorage.removeItem('slr-b-'+b.id)}catch(e){}});try{localStorage.setItem('slr-idx',JSON.stringify(IDX))}catch(e){}if(!$('#top').hidden)renderTop()}
+ if(snap.exists&&Array.isArray(snap.data().books)){mergeIdx(snap.data().books);fixIdx();if(!GONE){GONE=true;IDX.filter(b=>b.del&&b.k!=='f'&&!b.gone).forEach(b=>COL.doc(b.id==='main'?'library':'b-'+b.id).delete().then(()=>{b.gone=true;try{localStorage.setItem('slr-idx',JSON.stringify(IDX))}catch(e){}}).catch(()=>{}))}IDX.filter(b=>b.del&&b.id!==CUR).forEach(b=>{try{localStorage.removeItem('slr-b-'+b.id)}catch(e){}});try{localStorage.setItem('slr-idx',JSON.stringify(IDX))}catch(e){}if(!$('#top').hidden)renderTop()}
  pushIdx();
 }
+// 一覧の合わせ込み：項目ごとに更新時刻（ts）の新しいほうを採用し、最後に読んだ時刻（rd）は大きいほう。何か変わればtrue
+function mergeIdx(books){const m=new Map(IDX.map(b=>[b.id,b]));let c=false;books.forEach(b=>{if(!b||!b.id)return;const o=m.get(b.id),rd=Math.max(o&&o.rd||0,b.rd||0);if(!o||(b.ts||0)>(o.ts||0)){m.set(b.id,b);c=true}const w=m.get(b.id);if(rd&&w.rd!==rd){w.rd=rd;c=true}});IDX=[...m.values()];return c}
 const ent=id=>IDX.find(b=>b.id===id);
 const par=b=>b.p||'root';
 const kids=pid=>IDX.filter(b=>!b.del&&b.id!=='root'&&par(b)===pid);
