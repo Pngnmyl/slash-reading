@@ -244,7 +244,9 @@ function parse(t,d){if(d==null)d=delim(t,false);if(d==='')return t.split(/\r\n|\
 // 区切り文字の自動判定：1行目にタブがあればタブ。ファイルから読んだときだけ、全行の列数がそろった2列以上ならカンマ。それ以外は区切りなし（貼り付けにカンマが入っていても、英文の一部と見なす）
 function delim(t,file){if(t.split(/\r\n|\n|\r/,1)[0].includes('\t'))return'\t';if(!file)return'';const rs=parse(t,',');return rs.length&&rs[0].length>=2&&rs.every(r=>r.length===rs[0].length)?',':''}
 // 取り込み画面を開く・閉じるときは、読み込み途中の内容を片付ける（別のリーディングリストに反映しないように）
-function resetIm(){PL=null;RAW=[];FF=false;HT=false;$('#im-dl').value='';$('#im-t').value='';$('#im-m').innerHTML='';$('#im-p').innerHTML='';$('#im-dh').textContent='';$('#im-s').textContent='';$('#im-ok').hidden=true}
+// IMG：取り込み画面を片付けた回数。読み込みの途中で片付けられたら、届いた結果は捨てる（別の本の画面に入らないように）
+let IMG=0;
+function resetIm(){IMG++;PL=null;RAW=[];FF=false;HT=false;$('#im-dl').value='';$('#im-t').value='';$('#im-m').innerHTML='';$('#im-p').innerHTML='';$('#im-dh').textContent='';$('#im-s').textContent='';$('#im-ok').hidden=true}
 function read(){
  PL=null;$('#im-ok').hidden=true;$('#im-s').textContent='';
  const dl=$('#im-dl').value,txt=$('#im-t').value.replace(/^\uFEFF/,''),dd=dl===''?delim(txt,FF):dl==='n'?'':dl;RAW=parse(txt,dd);
@@ -266,6 +268,7 @@ function plan(){
  const N=RAW.slice(h?1:0).map(r=>({t:(r[en]||'').trim().replace(/\s+/g,' '),id:id>=0?(r[id]||'').trim():'',x:disp.map(j=>r[j]||'')})).filter(r=>r.t);
  let a=0,b=0,k=0;
  N.forEach(r=>{const key=ky(r,c1),o=old.get(key);r.o=o;if(!o)a++;else if(o.t!==r.t)b++;else k++;old.delete(key)});
+ if(!N.length){PL=null;$('#im-ok').hidden=true;$('#im-s').textContent='英文が1文も見つかりません。「英文の列」の選択と、「1行目は見出し」を確認してください。';return}
  PL={N,cfg:{src:SRC,en,id,disp,head:disp.map(j=>h?(RAW[0][j]||'').trim():'列'+colN(j))},newm:NEWM,book:NEWM?null:CUR,lu:LU};
  $('#im-s').textContent=`${N.length}文を読み込みます（新規${a}・変更${b}（状態を破棄）・削除${old.size}・維持${k}）`;$('#im-ok').hidden=false;
 }
@@ -279,7 +282,7 @@ function decodeText(buf){const u=new Uint8Array(buf),D=(e,o)=>new TextDecoder(e,
  if(u[0]===0xFF&&u[1]===0xFE)return D('utf-16le');if(u[0]===0xFE&&u[1]===0xFF)return D('utf-16be');
  if(u.length>=4&&u[0]&&!u[1]&&u[2]&&!u[3])return D('utf-16le');if(u.length>=4&&!u[0]&&u[1]&&!u[2]&&u[3])return D('utf-16be');
  try{return D('utf-8',{fatal:true})}catch(e){return D('shift_jis')}}
-$('#im-f').onchange=e=>{const f=e.target.files[0];if(!f)return;setTimeout(()=>{e.target.value=''},0);f.arrayBuffer().then(b=>{SRC=null;FF=true;HT=false;$('#im-dl').value='';$('#im-t').value=decodeText(b);{const n=$('#im-n'),nm=f.name.replace(/\.[^.]+$/,'');if(!n.value||n.value===AUTO)n.value=AUTO=nm}read()})};
+$('#im-f').onchange=e=>{const f=e.target.files[0];if(!f)return;const g=IMG;setTimeout(()=>{e.target.value=''},0);f.arrayBuffer().then(b=>{if(g!==IMG)return;SRC=null;FF=true;HT=false;$('#im-dl').value='';$('#im-t').value=decodeText(b);{const n=$('#im-n'),nm=f.name.replace(/\.[^.]+$/,'');if(!n.value||n.value===AUTO)n.value=AUTO=nm}read()})};
 let REF=null,READY=false,LAST='',pend=null;
 const MAXP=2000000; // 同期データの上限（文字数）。端末の保存容量に合わせた値
 function rdr(n=0){if(P&&n<15)setTimeout(()=>rdr(n+1),400);else render()} // 押している間は描き直さない（最長約6秒）
@@ -388,7 +391,7 @@ $('#bl').onclick=showTop;
 $('#so').onchange=e=>{let f=ent(CURF);if(!f){f={id:'root',k:'f',name:'ルート'};IDX.push(f)}f.so=e.target.value;f.ts=Date.now();SORTM=false;saveIdx();renderTop()};
 $('#nf').onclick=()=>{const id='f'+Date.now().toString(36),t=Date.now();IDX.push({id,name:'新しいフォルダ',k:'f',p:CURF,cd:t,ts:t,so:'read'});saveIdx();RN=id;MV=null;renderTop()};
 $('#upb').onclick=()=>{const c=ent(CURF);CURF=c?par(c):'root';SORTM=false;renderTop()};
-$('#im-rn').onclick=()=>{const e=IDX.find(b=>b.id===CUR),nm=$('#im-n').value.trim();if(e&&nm){e.name=nm;e.ts=Date.now();saveIdx();$('#bt').textContent=nm;AUTO=nm}$('#im').hidden=true};
+$('#im-rn').onclick=()=>{const e=IDX.find(b=>b.id===CUR),nm=$('#im-n').value.trim();if(e&&nm){e.name=nm;e.ts=Date.now();saveIdx();$('#bt').textContent=nm;AUTO=nm}$('#im').hidden=true;resetIm()};
 $('#back').onclick=showTop;
 $('#new').onclick=()=>{NEWM=true;resetIm();gsPre(null);$('#im-rn').hidden=true;$('#im-n').value=AUTO='';$('#im').hidden=false;hpush('im')};
 function boot(){
@@ -423,18 +426,20 @@ async function gj(url){const t=await gtoken(true),r=await fetch(url,{headers:{Au
 const sid=u=>{const m=/\/spreadsheets\/d\/([a-zA-Z0-9_-]+)/.exec(u)||/^([a-zA-Z0-9_-]{20,})$/.exec(u.trim());return m&&m[1]};
 const tsv=rows=>rows.map(r=>r.map(c=>{const s=String(c);return/[\t\n\r"]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s}).join('\t')).join('\n');
 function gsPre(s){$('#gs-u').value=s?'https://docs.google.com/spreadsheets/d/'+s.id+'/edit':'';$('#gs-tl').hidden=true;$('#gs-go').hidden=true;$('#gs-re').hidden=!s;if(s)$('#gs-re').textContent='前回のシート「'+s.title+'」から再取得';SRC=null;gmsg('');gst()}
-async function loadSheet(id,title,name){
+async function loadSheet(id,title,name){const g=IMG;
  const d=await gj('https://sheets.googleapis.com/v4/spreadsheets/'+id+'/values/'+encodeURIComponent("'"+title.replace(/'/g,"''")+"'")+'?majorDimension=ROWS&valueRenderOption=FORMATTED_VALUE');
+ if(g!==IMG)return;
  if(!d.values||!d.values.length){gmsg('そのシートにはデータがありません。');return}
  $('#im-t').value=tsv(d.values);FF=false;HT=false;$('#im-dl').value='\t';read();SRC={id,title};
  const n=$('#im-n');if(name&&(!n.value||n.value===AUTO))n.value=AUTO=name;
  gmsg('');$('#im-s').textContent=d.values.length+'行を読み込みました。列の割り当てを確認して、「読み込み」を押してください。';
 }
-const guard=async f=>{try{gmsg('');await f()}catch(e){if(e.message!==SUP)gmsg(e.message||String(e))}};
+const guard=async f=>{const g=IMG;try{gmsg('');await f()}catch(e){if(e.message!==SUP&&g===IMG)gmsg(e.message||String(e))}};
 $('#gs-login').onclick=()=>guard(async()=>{await gtoken(true)});
-$('#gs-tabs').onclick=()=>guard(async()=>{
+$('#gs-tabs').onclick=()=>guard(async()=>{const g=IMG;
  const id=sid($('#gs-u').value);if(!id){gmsg('スプレッドシートのURLを入力してください。');return}
  const d=await gj('https://sheets.googleapis.com/v4/spreadsheets/'+id+'?fields=properties.title,sheets.properties(sheetId,title)');
+ if(g!==IMG)return;
  const gid=(/[#&?]gid=(\d+)/.exec($('#gs-u').value)||[])[1],sel=$('#gs-sel');
  sel.innerHTML=d.sheets.map(s=>`<option value="${esc(s.properties.title)}"${String(s.properties.sheetId)===gid?' selected':''}>${esc(s.properties.title)}</option>`).join('');
  GSID=id;GSN=d.properties.title;$('#gs-tl').hidden=false;$('#gs-go').hidden=false;
