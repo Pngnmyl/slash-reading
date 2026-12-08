@@ -1,4 +1,4 @@
-// リーディングリスト一覧のテスト：フォルダ、名前変更、移動、削除、並び順、ほかのタブとの合わせ込み
+// リーディングリスト一覧のテスト：行のボタン（アイコン）、フォルダ、名前変更、移動、削除、並び順、ほかのタブとの合わせ込み
 import { test, expect, type App } from './helpers';
 
 const SAMPLE = 'サンプル（英文3文）';
@@ -59,6 +59,55 @@ test('フォルダは、自分の中や子孫のフォルダへは移動でき�
   ]);
   await app.row('A').getByRole('button', { name: '移動' }).click();
   await expect(app.page.locator('#move-target option')).toHaveText(['ルート', 'C']);
+});
+
+test('行のボタンはアイコンで、タイトルの下に並ぶ。本にはブックマークのボタンもある。削除は赤い', async ({ app }) => {
+  await app.page.locator('#new-folder').click();
+  await nameBox(app).press('Enter');
+  const book = app.row(SAMPLE),
+    folder = app.row('新しいフォルダ');
+  // 本：ブックマーク・名前変更・移動・削除。フォルダ：ブックマークのボタンはない
+  await expect(book.locator('.item-actions button')).toHaveCount(4);
+  for (const name of ['この本のブックマーク', '名前変更', '移動', '削除'])
+    await expect(book.getByRole('button', { name, exact: true })).toHaveAttribute('title', name);
+  await expect(folder.locator('.item-actions button')).toHaveCount(3);
+  await expect(folder.getByRole('button', { name: 'この本のブックマーク' })).toHaveCount(0);
+  // 文字ではなく絵（読み上げの名前は aria-label）
+  await expect(book.locator('.item-actions button svg')).toHaveCount(4);
+  await expect(book.locator('.item-actions')).toHaveText('');
+  // タイトルの下の段に、横に並ぶ
+  const title = (await book.locator('.item-open').boundingBox())!;
+  const buttons = await book
+    .locator('.item-actions button')
+    .evaluateAll(els => els.map(el => el.getBoundingClientRect()).map(r => ({ y: r.y, x: r.x, w: r.width })));
+  for (const b of buttons) expect(b.y).toBeGreaterThanOrEqual(title.y + title.height);
+  expect(new Set(buttons.map(b => Math.round(b.y))).size).toBe(1);
+  for (let i = 1; i < buttons.length; i++)
+    expect(buttons[i].x).toBeGreaterThan(buttons[i - 1].x + buttons[i - 1].w - 1);
+  // 削除だけ赤い（分割の効果と同じ赤）
+  const colors = await book
+    .locator('.item-actions button')
+    .evaluateAll(els => els.map(el => getComputedStyle(el).color));
+  const red = await app.page.evaluate(() => {
+    const probe = document.createElement('span');
+    probe.style.color = 'var(--cut)';
+    document.body.append(probe);
+    const color = getComputedStyle(probe).color;
+    probe.remove();
+    return color;
+  });
+  expect(colors[3]).toBe(red);
+  expect(colors.slice(0, 3)).not.toContain(red);
+});
+
+test('削除の確認は文字で出て、しばらく押さなければアイコンに戻る', async ({ app }) => {
+  const del = app.row(SAMPLE).locator('[data-delete]');
+  await del.click();
+  await expect(del).toHaveText('本当に削除');
+  await expect(del).toHaveAttribute('aria-label', '本当に削除');
+  await expect(del.locator('svg')).toHaveCount(1, { timeout: 5000 });
+  await expect(del).toHaveAttribute('aria-label', '削除');
+  expect(await app.listNames()).toEqual([SAMPLE]);
 });
 
 test('削除は2回押して確定。フォルダは中身ごと削除する', async ({ app }) => {

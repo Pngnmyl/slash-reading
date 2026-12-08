@@ -1,4 +1,5 @@
 // リーディングリスト一覧：フォルダ、並び順、名前変更、移動、削除、本を開く・閉じる、起動時の準備
+import { openBookmarks } from './bookmarks.js';
 import { pushLayer } from './history.js';
 import { resetImport } from './importer.js';
 import { render, scrollToLastRead } from './reader.js';
@@ -201,12 +202,36 @@ function rowHtml(b: Entry, label: string) {
   const id = escapeHtml(b.id),
     folder = b.k === 'f',
     size = folder ? childrenOf(b.id).length + '件' : (b.n || 0) + '文';
+  // タイトルの下に、アイコンのボタンを並べる（本だけ、その本のブックマーク一覧を開くボタンがある）
   return (
-    `<div class="item-row"><button class="item-open" ${folder ? 'data-open-folder' : 'data-open-book'}="${id}"><b>${label}</b><span>${size}</span></button>` +
-    `<button class="item-button" data-rename="${id}">名前変更</button><button class="item-button" data-move="${id}">移動</button>` +
-    `<button class="item-button" data-delete="${id}"${folder ? ' data-folder="1"' : ''}>削除</button></div>`
+    `<div class="item-row item-row-with-actions"><button class="item-open" ${folder ? 'data-open-folder' : 'data-open-book'}="${id}"><b>${label}</b><span>${size}</span></button>` +
+    '<div class="item-actions">' +
+    (folder ? '' : iconButtonHtml('data-open-bookmarks', id, 'この本のブックマーク', 'bookmark')) +
+    iconButtonHtml('data-rename', id, '名前変更', 'rename') +
+    iconButtonHtml('data-move', id, '移動', 'move') +
+    iconButtonHtml('data-delete', id, '削除', 'delete', folder ? ' data-folder="1"' : '') +
+    '</div></div>'
   );
 }
+/**
+ * 一覧の行のボタンの絵（16×16 の線画。色は文字の色に合わせる）。
+ * しおり＝ブックマーク、えんぴつ＝名前変更、フォルダと矢印＝移動、ごみ箱＝削除
+ */
+const ROW_ICONS = {
+  bookmark: '<path d="M4 2.5h8v11l-4-3-4 3z"/>',
+  rename: '<path d="M3 13l.8-3.3 7.4-7.4 2.5 2.5-7.4 7.4z"/><path d="M9.6 3.9l2.5 2.5"/>',
+  move: '<path d="M2 4.5h4l1.5 1.5H14v7H2z"/><path d="M6 9.5h4.5M8.8 7.6l1.9 1.9-1.9 1.9"/>',
+  delete: '<path d="M2.5 4.5h11M6.5 4.5V2.8h3v1.7M4 4.5l.8 9h6.4l.8-9M6.8 7v4.5M9.2 7v4.5"/>',
+};
+/** 絵の SVG */
+const rowIconSvg = (icon: keyof typeof ROW_ICONS) =>
+  `<svg class="item-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false">${ROW_ICONS[icon]}</svg>`;
+/**
+ * 一覧の行の、アイコンのボタン（attr：どのボタンかの印、name：読み上げとマウスを乗せたときの名前）。
+ * 絵だけでは分かりにくいときのため、名前を title にも入れる
+ */
+const iconButtonHtml = (attr: string, id: string, name: string, icon: keyof typeof ROW_ICONS, extra = '') =>
+  `<button class="item-button item-${icon}" ${attr}="${id}"${extra} aria-label="${name}" title="${name}">${rowIconSvg(icon)}</button>`;
 /** いま開いているフォルダの一覧を描く */
 export function renderList() {
   if (ST.curFolder !== ROOT && (!findItem(ST.curFolder) || findItem(ST.curFolder)!.del)) ST.curFolder = ROOT;
@@ -405,17 +430,22 @@ function onDeleteButton(button: HTMLElement) {
     deleteItem(button.dataset.delete!);
     return;
   }
+  // 確認中は、絵の代わりに文字で知らせる（アイコンだけでは、もう1回押すと消えることが分からないため）
+  const question = button.dataset.folder ? '中身ごと削除？' : '本当に削除';
   button.dataset.confirming = '1';
-  button.textContent = button.dataset.folder ? '中身ごと削除？' : '本当に削除';
+  button.textContent = question;
+  button.setAttribute('aria-label', question);
   setTimeout(() => {
     if (!button.isConnected) return;
     delete button.dataset.confirming;
-    button.textContent = '削除';
+    button.innerHTML = rowIconSvg('delete');
+    button.setAttribute('aria-label', '削除');
   }, DELETE_CONFIRM_MS);
 }
 /** 一覧の行のボタン（data-○○ の印で、どのボタンかを見分ける） */
 const ROW_ACTIONS: [string, (id: string, button: HTMLElement) => void][] = [
   ['data-open-book', id => openBook(id)],
+  ['data-open-bookmarks', id => openBookmarks('book', id)],
   [
     'data-open-folder',
     id => {

@@ -103,7 +103,7 @@ test('設定のブックマーク一覧は読んでいる本の分だけ。イ�
 
   await openList(app);
   // 読んでいる本（サンプル）の分だけ。本の名前は見出しに出し、本ごとの見出しは付けない
-  await expect(app.page.locator('#bookmarks-title')).toHaveText(`この本のブックマーク（${SAMPLE}）`);
+  await expect(app.page.locator('#bookmarks-title')).toHaveText(`「${SAMPLE}」のブックマーク`);
   await expect(app.page.locator('#bookmark-list .bookmark-text')).toHaveText([sampleText]);
   await expect(app.page.locator('#bookmark-list .bookmark-book')).toHaveCount(0);
   await app.page.locator('#bookmarks-close').click();
@@ -360,4 +360,27 @@ test.describe('ブックマークの同期', () => {
     await expect(b.sentence(30)).toBeInViewport({ timeout: 10000 });
     await expect(bookmarkButton(b, 30)).toHaveAttribute('aria-pressed', 'true');
   });
+});
+
+test('リーディングリスト一覧の本の行のしおりのボタンで、本を開かずに、その本のブックマーク一覧を開く', async ({
+  app,
+}) => {
+  await app.importNew('長い本', LONG.join('\n'));
+  await bookmarkButton(app, 25).scrollIntoViewIfNeeded();
+  await bookmarkButton(app, 25).click();
+  await app.backToList();
+  await app.openBook(SAMPLE);
+  await bookmarkButton(app, 0).click();
+  await app.backToList();
+
+  await app.row('長い本').getByRole('button', { name: 'この本のブックマーク' }).click();
+  await expect(app.page.locator('#bookmarks')).toBeVisible();
+  await expect(app.page.locator('#bookmarks-title')).toHaveText('「長い本」のブックマーク');
+  // その本の分だけ（サンプルの分は出ない）。本はまだ開かない
+  await expect(app.page.locator('#bookmark-list .bookmark-text')).toHaveText([LONG[25]]);
+  expect(await app.bookId()).toBeNull();
+  // 押すと、本を開いてその文へ移動する
+  await row(app, LONG[25]).locator('.bookmark-go').click();
+  await expect(app.page.locator('#book-title')).toHaveText('長い本');
+  await expect(app.sentence(25)).toBeInViewport();
 });

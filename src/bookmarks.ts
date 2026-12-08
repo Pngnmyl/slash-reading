@@ -1,6 +1,6 @@
 // ブックマーク：文の左上のボタンで付け外しし、ブックマーク一覧で見る・メモを書く・削除する・その文へ移動する。
-// 一覧は2通り：本の設定の「この本のブックマーク…」は読んでいる本の分だけ、リーディングリスト一覧の
-// 「すべての本のブックマーク…」（同期ボタンの下）はすべての本の分を本ごとに並べる。この端末に保存し、同期中は Drive の bookmarks.json で、ほかの端末と合わせる（送るのは sync.ts）
+// 一覧は2通り：1冊の分（本の設定の「この本のブックマーク…」、またはリーディングリスト一覧の本の行のしおりのボタン）と、
+// すべての本の分（リーディングリスト一覧の同期ボタンの下の「すべての本のブックマーク…」。本ごとに並べる）。この端末に保存し、同期中は Drive の bookmarks.json で、ほかの端末と合わせる（送るのは sync.ts）
 //
 // ・文は、英文とブックマークしたときの文の番号で探す（types.ts の Bookmark）
 // ・端末どうしで内容がちがうときは、ブックマークごとに新しい変更を使い、どちらかで削除していれば削除する
@@ -27,10 +27,12 @@ const TARGET_MARK_MS = 2000;
 
 /** 開いている本の、文の番号ごとのブックマーク（描くたびに作り直す。同じ文に2つ以上付くこともある） */
 let marksBySentence = new Map<number, Bookmark[]>();
-/** 一覧に出す範囲：book＝読んでいる本の分だけ（本の設定から開いたとき）、all＝すべての本の分（リーディングリスト一覧から） */
+/** 一覧に出す範囲：book＝1冊の分（listBook の本）、all＝すべての本の分 */
 type BookmarkScope = 'book' | 'all';
 /** いま開いている一覧の範囲 */
 let listScope: BookmarkScope = 'book';
+/** 範囲が book のときの本のID（本の設定から開けば読んでいる本、一覧の本の行から開けばその本） */
+let listBook: string | null = null;
 /** メモを書いている途中に、ほかの端末から変更が届いた（書き終えたら、一覧を描き直す） */
 let listOutdated = false;
 
@@ -273,12 +275,12 @@ function goToBookmark(id: string) {
 
 /**
  * 一覧に出すブックマークを、本ごとにまとめる（本の名前の順、本の中は文の順）。
- * 範囲が book なら読んでいる本の分だけ。削除した本の分は出さない
+ * 範囲が book ならその本の分だけ。削除した本の分は出さない
  */
 function bookmarksByBook(): [string, Bookmark[]][] {
   const groups = new Map<string, Bookmark[]>();
   for (const b of liveBookmarks()) {
-    if (listScope === 'book' && b.book !== ST.curBook) continue;
+    if (listScope === 'book' && b.book !== listBook) continue;
     const item = findItem(b.book);
     if (item?.del) continue; // 削除した本のブックマークは出さない
     const list = groups.get(b.book);
@@ -300,9 +302,9 @@ export function renderBookmarkList() {
   listOutdated = false;
   const groups = bookmarksByBook(),
     bookName = (book: string) => findItem(book)?.name ?? '（この端末にないリーディングリスト）';
-  // 読んでいる本の分だけのときは、本の名前は見出しに出すので、本ごとの見出しは付けない
+  // 1冊の分のときは、本の名前は画面の見出しに出すので、本ごとの見出しは付けない
   $('#bookmarks-title').textContent =
-    listScope === 'book' && ST.curBook ? `この本のブックマーク（${bookName(ST.curBook)}）` : 'すべての本のブックマーク';
+    listScope === 'book' && listBook ? `「${bookName(listBook)}」のブックマーク` : 'すべての本のブックマーク';
   $('#bookmark-list').innerHTML = groups.length
     ? groups
         .map(
@@ -356,10 +358,12 @@ function onNoteChanged(e: Event) {
   afterBookmarksChanged();
 }
 /**
- * ブックマーク一覧の画面を開く（scope：出す範囲。設定は閉じる。「戻る」でも閉じられるよう履歴に記録）
+ * ブックマーク一覧の画面を開く（scope：出す範囲、book：範囲が book のときの本。省けば読んでいる本）。
+ * 設定は閉じる。「戻る」でも閉じられるよう履歴に記録する
  */
-function openBookmarks(scope: BookmarkScope) {
+export function openBookmarks(scope: BookmarkScope, book: string | null = ST.curBook) {
   listScope = scope;
+  listBook = book;
   $('#settings').hidden = true;
   $('#settings-button').setAttribute('aria-expanded', 'false');
   $('#bookmark-message').textContent = '';

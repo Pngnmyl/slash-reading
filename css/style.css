@@ -329,9 +329,20 @@ h1 {
   gap: 10px;
   margin: 12px 0;
 }
+/* 1件：タイトル（押すと開く）と、ボタン */
 .item-row {
   display: flex;
   gap: 8px;
+}
+/* ふつうの行は、ボタンをタイトルの下の段に置く（並び替え・名前変更・移動先の選択中の行は横1列のまま） */
+.item-row-with-actions {
+  flex-direction: column;
+  gap: 6px;
+}
+.item-actions {
+  display: flex;
+  justify-content: flex-end; /* 右に寄せる（タイトルの文字数を表示している側にそろえる） */
+  gap: 6px;
 }
 .item-open {
   flex: 1;
@@ -387,6 +398,32 @@ h1 {
   color: var(--ink);
   font: inherit;
   font-size: 14px;
+}
+/* アイコンのボタン：押しやすい大きさ（44px）を保ったまま、横幅を詰める */
+.item-actions .item-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  padding: 0 10px;
+}
+.item-icon {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.3;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+/* 削除は赤くする（確認中は、赤地に白い文字にして目立たせる） */
+.item-button.item-delete {
+  border-color: var(--cut);
+  color: var(--cut);
+}
+.item-button.item-delete[data-confirming] {
+  background: var(--cut);
+  color: #fff;
 }
 #folder-path {
   margin: 8px 0;
