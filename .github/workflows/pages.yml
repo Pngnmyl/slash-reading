@@ -1,0 +1,50 @@
+# 公開：main に push するたびに、src/*.ts を js/*.js に変換して、GitHub Pages に公開する
+# （GitHub の Settings → Pages → Source を「GitHub Actions」にしておくこと）
+name: Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# 公開は1回ずつ（途中の公開は止めずに、順番に実行する）
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # 型のチェックと変換（型の誤りがあれば、ここで止まり、公開されない）
+      - run: npm run build
+      # 公開するファイルだけを集める（ファイルを増やしたときは、ここと sw.js の FILES に追加する）
+      - name: Collect site files
+        run: |
+          mkdir _site
+          cp -r index.html privacy.html sw.js manifest.webmanifest icon.svg icon-192.png icon-512.png css js _site/
+          rm -f _site/js/types.js
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

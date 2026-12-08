@@ -1,0 +1,16 @@
+{
+  // src/*.ts（TypeScript）を、ブラウザで動く js/*.js に変換する設定
+  "compilerOptions": {
+    "target": "es2022",
+    "module": "es2022",
+    "moduleResolution": "bundler",
+    "lib": ["es2022", "dom", "dom.iterable"],
+    "strict": true,
+    "rootDir": "src",
+    "outDir": "js",
+    "newLine": "lf",
+    "noEmitOnError": true,
+    "skipLibCheck": true
+  },
+  "include": ["src"]
+}
