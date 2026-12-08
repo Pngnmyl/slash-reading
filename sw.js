@@ -1,4 +1,4 @@
-const V='slr-v12',FILES=['./','index.html','manifest.webmanifest','icon.svg','icon-192.png','icon-512.png'];
+const V='slr-v13',FILES=['./','index.html','manifest.webmanifest','icon.svg','icon-192.png','icon-512.png'];
 // 入れ替え時は、ブラウザのキャッシュ（GitHub Pagesは約10分）を使わず、サーバーから最新を取り込む
 self.addEventListener('install',e=>{e.waitUntil(caches.open(V).then(c=>c.addAll(FILES.map(u=>new Request(u,{cache:'reload'})))).then(()=>self.skipWaiting()))});
 self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(n=>n!==V).map(n=>caches.delete(n)))).then(()=>self.clients.claim()))});
