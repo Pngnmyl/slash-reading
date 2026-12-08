@@ -4,8 +4,10 @@
 // ・各端末は約20秒ごと（と、画面を開き直したとき）にDriveを確認し、変わっていれば合わせる
 // ・本は、取り込みの新しいほうを丸ごと採用する。取り込みが同じなら、文ごとに新しい変更（時刻 u・v）を採用する
 // ・一覧は、項目ごとに新しい変更（時刻 ts）を採用する（library.ts の mergeItems）
-// ・⊕⊖ の画像のライブラリと指定は icons.json に置く（合わせ方は icons.ts の mergeIconSettings）
+// ・⊕⊖ の画像のライブラリと指定は icons.json、ブックマークは bookmarks.json に置く（SharedFile。
+//   合わせ方は icons.ts の mergeIconSettings、bookmarks.ts の mergeBookmarks）
 import { NEED_LOGIN, SUPERSEDED, getToken, hasToken } from './google.js';
+import { receiveBookmarks } from './bookmarks.js';
 import { hasIconSettings, receiveIconSettings } from './icons.js';
 import { afterItemsChanged, repairParents, mergeItems, saveItems } from './library.js';
 import {
@@ -30,8 +32,8 @@ import {
   validBlocks,
 } from './state.js';
 import type {
+  Collection,
   Entry,
-  IconSettings,
   IndexDoc,
   Payload,
   PayloadSentence,
@@ -55,6 +57,8 @@ const NO_AUTO_LOGIN_MS = 300000;
 const ITEMS_FILE = 'index';
 /** ⊕⊖ の画像のライブラリと指定のDriveファイル名（icons.json） */
 const ICONS_FILE = 'icons';
+/** ブックマークのDriveファイル名（bookmarks.json） */
+const BOOKMARKS_FILE = 'bookmarks';
 /** 本のDriveのファイル名（.json は付けない）。一覧がなかった古い版の本（main）は library */
 export const bookFileName = (id: string) => (id === 'main' ? 'library' : 'b-' + id);
 
@@ -343,28 +347,87 @@ function saveItemsLocally() {
   } catch (e) {}
 }
 /** Driveの一覧が変わったとき */
-/** ⊕⊖ の画像の設定を、Driveへ送る（最初に読み終える前と、一度も画像を使っていないときは送らない。同じ内容も送らない） */
-export function pushIcons() {
-  if (!ST.iconsDoc || !ST.iconsReady || !hasIconSettings()) return;
-  const json = JSON.stringify(iconSettings);
-  if (json === ST.iconsSent) return;
-  ST.iconsSent = json;
-  // JSON.parse(json)：送る途中で設定が変わっても、送る内容が変わらないように写しを送る
-  ST.iconsDoc.set(JSON.parse(json)).catch(() => {
-    ST.iconsSent = '';
-  });
+/** 端末どうしで合わせる小さな設定ファイルの、中身の扱い方（中身ごとのファイルが渡す） */
+interface SharedContent {
+  /** いまの内容（Driveへ送る内容） */
+  current: () => unknown;
+  /** 送る中身があるか（一度も使っていなければ、Driveにファイルを作らない） */
+  hasContent: () => boolean;
+  /** 届いた内容と合わせる。合わせた結果が、届いた内容と同じなら true（送り返す必要がない） */
+  receive: (remote: unknown) => boolean;
 }
 /**
- * Driveの画像の設定が届いたとき：この端末の設定と合わせる（画像は番号ごと、⊕⊖ の指定はそれぞれ新しいほう）。
- * 合わせた結果が同期先と違えば（この端末だけが知っている変更があれば）送る。
- * ファイルがまだなければ、この端末の設定を送る（画像を使っていれば）
+ * 端末どうしで合わせる、小さな設定のファイル（⊕⊖ の画像、ブックマーク）。
+ * ・最初にDriveを読み終えるまでは送らない（読む前に送ると、ほかの端末の内容を消してしまう）
+ * ・届いた内容は、この端末の内容と合わせる。合わせた結果が同期先と違えば（この端末だけが知っている変更があれば）送る
+ * ・同じ内容は送らない（端末どうしで送り合い続けないように）
  */
-export function onRemoteIcons(snap: Snapshot<IconSettings>) {
-  if (snap.metadata.hasPendingWrites) return;
-  ST.iconsReady = true;
-  if (snap.exists) ST.iconsSent = receiveIconSettings(snap.data()) ? JSON.stringify(iconSettings) : '';
-  pushIcons();
+export class SharedFile {
+  /** Driveのファイル名（.json は付けない） */
+  declare name: string;
+  /** 中身の扱い方 */
+  declare content: SharedContent;
+  /** Driveのファイル（同期を始めると作る） */
+  declare doc: DriveDoc | null;
+  /** 最初の読み込みが済んだ */
+  declare ready: boolean;
+  /** 最後に送った（または同期先と同じだと分かった）内容のJSON */
+  declare sent: string;
+  constructor(name: string, content: SharedContent) {
+    this.name = name;
+    this.content = content;
+    this.doc = null;
+    this.ready = false;
+    this.sent = '';
+  }
+  /** 同期を始める：ファイルを見張り、届いたら合わせる */
+  start(drive: Collection) {
+    this.doc = drive.doc(this.name);
+    this.ready = false;
+    this.doc.watch((snap: Snapshot<unknown>) => this.onRemote(snap), showSyncError);
+  }
+  /** いまの内容を送る（読み終える前・中身がない・前に送った内容と同じなら送らない） */
+  push() {
+    if (!this.doc || !this.ready || !this.content.hasContent()) return;
+    const json = JSON.stringify(this.content.current());
+    if (json === this.sent) return;
+    this.sent = json;
+    // JSON.parse(json)：送る途中で内容が変わっても、送る内容が変わらないように写しを送る
+    this.doc.set(JSON.parse(json)).catch(() => {
+      this.sent = '';
+    });
+  }
+  /** 「今すぐ同期」：前に送った内容を忘れて、送り直す（読み直しは呼ぶ側が先に済ませる） */
+  resend() {
+    this.sent = '';
+    this.push();
+  }
+  /** Driveの内容が届いたとき（ファイルがまだなければ、この端末の内容を送る） */
+  onRemote(snap: Snapshot<unknown>) {
+    if (snap.metadata.hasPendingWrites) return;
+    this.ready = true;
+    if (snap.exists) this.sent = this.content.receive(snap.data()) ? JSON.stringify(this.content.current()) : '';
+    this.push();
+  }
 }
+/** ⊕⊖ の画像のライブラリと指定（icons.json。合わせ方は icons.ts の mergeIconSettings） */
+export const iconsFile = new SharedFile(ICONS_FILE, {
+  current: () => iconSettings,
+  hasContent: () => hasIconSettings(),
+  receive: remote => receiveIconSettings(remote),
+});
+/** ブックマーク（bookmarks.json。合わせ方は bookmarks.ts の mergeBookmarks） */
+export const bookmarksFile = new SharedFile(BOOKMARKS_FILE, {
+  current: () => ST.bookmarks,
+  hasContent: () => ST.bookmarks.length > 0,
+  receive: remote => receiveBookmarks(remote),
+});
+/** 同期を始めるときに一緒に見張る、小さな設定のファイル */
+const sharedFiles = [iconsFile, bookmarksFile];
+/** ⊕⊖ の画像の設定を送る（変えたときに icons.ts から呼ぶ） */
+export const pushIcons = () => iconsFile.push();
+/** ブックマークを送る（変えたときに bookmarks.ts から呼ぶ） */
+export const pushBookmarks = () => bookmarksFile.push();
 export function onRemoteItems(snap: Snapshot<IndexDoc>) {
   if (snap.metadata.hasPendingWrites) return;
   ST.itemsReady = true;
@@ -587,9 +650,7 @@ export function startSync() {
   ST.itemsDoc = ST.drive.doc(ITEMS_FILE);
   ST.itemsReady = false;
   ST.itemsDoc.watch(onRemoteItems, showSyncError);
-  ST.iconsDoc = ST.drive.doc(ICONS_FILE);
-  ST.iconsReady = false;
-  ST.iconsDoc.watch(onRemoteIcons, showSyncError);
+  for (const file of sharedFiles) file.start(ST.drive);
   if (ST.curBook) watchBook();
 }
 /** 今すぐ同期：先にDriveを読んで合わせてから送る（読む前に送ると、ほかの端末の新しい変更を古い内容で上書きしてしまう） */
@@ -599,8 +660,7 @@ export function syncNow() {
     schedulePush();
     ST.itemsSent = '';
     pushItems();
-    ST.iconsSent = '';
-    pushIcons();
+    for (const file of sharedFiles) file.resend();
   });
 }
 /** ログインできたので、同期を始める（始まっていれば、今すぐ同期） */

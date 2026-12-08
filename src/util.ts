@@ -28,6 +28,11 @@ interface Static {
   '#icon-editor-close': HTMLButtonElement;
   '#icon-message': HTMLParagraphElement;
   '#icon-library': HTMLDivElement;
+  '#open-bookmarks': HTMLButtonElement;
+  '#bookmarks': HTMLElement;
+  '#bookmarks-close': HTMLButtonElement;
+  '#bookmark-list': HTMLDivElement;
+  '#bookmark-message': HTMLParagraphElement;
   '#open-import-settings': HTMLButtonElement;
   '#import': HTMLElement;
   '#sheet-login': HTMLButtonElement;

@@ -256,10 +256,12 @@ export function moveInOrder(id: string, step: number) {
 
 /**
  * 本を開く：この端末の保存データを読み、同期中なら同期先の見張りを始めて、本の画面を出す。
- * 同期先を読み終わるまで（bookReady になるまで）は送らない
+ * 同期先を読み終わるまで（bookReady になるまで）は送らない。
+ * scrollTarget：描き終わったあとの移動（ふつうは前回の続き。ブックマーク一覧から開いたときは、その文）
  */
-export function openBook(id: string) {
+export function openBook(id: string, scrollTarget: () => void = scrollToLastRead) {
   ST.renaming = null;
+  ST.pendingBookmark = null; // 前に開こうとした本のブックマークへは、もう移動しない
   ST.moving = null;
   if (ST.curBook) saveBook(); // 別の本から直接開いたとき（取り込み直後など）は、前の本を保存してから
   ST.unwatchBook?.();
@@ -285,7 +287,7 @@ export function openBook(id: string) {
   $('#toolbar').hidden = false;
   render();
   scrollTo(0, 0);
-  setTimeout(scrollToLastRead, 100); // 描き終わってから、前回の続きへ移動する
+  setTimeout(scrollTarget, 100); // 描き終わってから、前回の続き（またはブックマークの文）へ移動する
   pushLayer('book');
 }
 /** 本のデータを、この端末と同期先から消す（同期先のファイルを消せたら、片付けの印を付ける） */
@@ -327,6 +329,7 @@ function closeBook() {
 /** 一覧の画面に戻る（本を開いていれば閉じる） */
 export function showList() {
   if (ST.curBook) closeBook();
+  ST.pendingBookmark = null;
   ST.unwatchBook?.();
   ST.unwatchBook = null;
   ST.curBook = null;

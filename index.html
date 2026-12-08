@@ -31,6 +31,7 @@
 <label>文字サイズ<input type="range" id="setting-font-size" min="14" max="32" value="18"></label>
 <button id="open-import-settings">取り込み設定…</button>
 <button id="open-icon-editor">⊕⊖の画像…</button>
+<button id="open-bookmarks">ブックマーク一覧…</button>
 <p id="settings-sync-status" class="hint sync-status">同期：未接続</p>
 <button id="settings-sync-button" class="sync-button">Googleでログインして同期を始める</button>
 </div>
@@ -70,6 +71,15 @@
 </div>
 <p id="icon-message" role="status"></p>
 <div class="import-actions"><button id="icon-editor-close">閉じる</button></div>
+</div></section>
+<!-- ブックマーク一覧の画面（設定の「ブックマーク一覧…」で開く）。すべての本のブックマークを本ごとに並べ、
+     押すとその文へ移動する。メモの記入と削除もここで行う。中身は JS が #bookmark-list に描く。同期中はDriveで同期する -->
+<section id="bookmarks" hidden><div class="sheet">
+<h2>ブックマーク</h2>
+<p class="hint">文の左上のボタンで付けたブックマークです。押すとその文へ移動します。メモも書けます。同期中は、ほかの端末にも送ります。</p>
+<div id="bookmark-list"></div>
+<p id="bookmark-message" role="status"></p>
+<div class="import-actions"><button id="bookmarks-close">閉じる</button></div>
 </div></section>
 <!-- 取り込みの画面（新しいリーディングリスト、または開いている本の取り込み直し） -->
 <section id="import" hidden><div class="sheet">

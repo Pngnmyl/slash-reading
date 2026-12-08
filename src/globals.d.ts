@@ -22,7 +22,8 @@ interface Window {
       typeof import('./google.js') &
       typeof import('./sync.js') &
       typeof import('./history.js') &
-      typeof import('./icons.js');
+      typeof import('./icons.js') &
+      typeof import('./bookmarks.js');
   };
 }
 

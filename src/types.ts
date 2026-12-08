@@ -187,6 +187,32 @@ export interface IconSettings {
   slots: Record<'open' | 'closed', IconChoice>;
 }
 
+/**
+ * ブックマークした文（この端末に保存し、Driveの bookmarks.json で同期する）。
+ * 文は、英文（text）と、ブックマークしたときの文の番号（position）で探す（取り込み直しで文の順や数が
+ * 変わっても、同じ英文の文に付いたままにするため。同じ英文が何回もあれば、番号のいちばん近いもの）
+ */
+export interface Bookmark {
+  /** ブックマークの番号（端末ごとにでたらめに作るので、端末どうしで重ならない） */
+  id: string;
+  /** 本のID */
+  book: string;
+  /** 文の英文 */
+  text: string;
+  /** ブックマークしたときの文の番号（0から） */
+  position: number;
+  /** ブックマークしたときのインデックス（例「2 - 15」。一覧に出す。なければ空） */
+  label: string;
+  /** メモ（一覧で書ける） */
+  note: string;
+  /** ブックマークした時刻 */
+  created: number;
+  /** 最後に変えた時刻（同期で、端末どうしの内容がちがうときは新しいほうを使う） */
+  ts: number;
+  /** 削除した印（ほかの端末の古い内容と合わせたときに、生き返らないように残す。中身は空にする） */
+  del?: boolean;
+}
+
 /** Driveから読んだ内容（Firestore風の形） */
 export interface Snapshot<T> {
   exists: boolean;

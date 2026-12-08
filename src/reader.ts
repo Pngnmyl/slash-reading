@@ -1,4 +1,5 @@
 // 本の画面：描画、分割・ドラッグ・再結合、元に戻す・やり直す、ページめくり、検索モード、効果音、設定
+import { bookmarkOf, goToPendingBookmark, toggleBookmark, updateBookmarkMarks } from './bookmarks.js';
 import { pushLayer } from './history.js';
 import { INDEX_SEPARATOR, customIcons, settings, ST, limitDepths, saveBook } from './state.js';
 import { schedulePush } from './sync.js';
@@ -34,6 +35,10 @@ const COPIED_MARK_MS = 1500;
  * コピーボタンの絵（2枚重なった紙）。文字の記号（⧉ など）は端末によって表示できないことがあるので、図で描く。
  * 色は文字の色（currentColor）に合わせ、読み上げはボタンの aria-label を使う
  */
+/** ブックマークのボタンの絵（しおり）。付いているときは塗りつぶす（CSSで aria-pressed を見て塗る） */
+const BOOKMARK_ICON =
+  '<svg class="bookmark-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false">' +
+  '<path d="M4 2.5h8v11l-4-3-4 3z"/></svg>';
 const COPY_ICON =
   '<svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false">' +
   '<rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M3.5 10.5h-1v-8h8v1"/></svg>';
@@ -163,7 +168,7 @@ const flatHtml = (x: Sentence) =>
   `<p class="flat">${x.words.map((w, j) => (settings.findMode ? wordHtml(w, j) : escapeHtml(w))).join(' ')}</p>`;
 
 /**
- * 1文のHTML：⊕/⊖ のボタン、本文（折りたたみ＝1行の英文、展開＝ブロックの並び、ページめくり中＝列の内容）、ページめくりのボタン、
+ * 1文のHTML：左上のブックマークのボタンとインデックス、⊕/⊖ のボタン、本文（折りたたみ＝1行の英文、展開＝ブロックの並び、ページめくり中＝列の内容）、ページめくりのボタン、
  * 左下のコピーボタン。
  * 文字はすべて escapeHtml を通す（取り込んだ表にタグが入っていても、実行されないように）
  */
@@ -174,16 +179,25 @@ export const sentenceHtml = (x: Sentence, i: number) => {
     (x.page ? ' paging' : '') +
     (x.open && x.columns.length ? ' has-columns' : '') +
     (ST.lastSentenceAt && i === ST.lastSentence ? ' last-read' : '') +
-    (x.id ? ' has-index' : '');
+    (x.id ? ' has-index' : '') +
+    (bookmarkOf(i) ? ' bookmarked' : '');
   // ⊕⊖ の代わりの画像があれば、印（icon-open / icon-closed）を付け、CSSで画像を出す（記号は隠し、読み上げは aria-label）
   const icon = x.open ? (customIcons.open ? ' icon-open' : '') : customIcons.closed ? ' icon-closed' : '';
   const toggle = `<button class="toggle${icon}" data-sentence="${i}" aria-label="${x.open ? '折りたたむ' : '展開する'}">${x.open ? '⊖' : '⊕'}</button>`;
   const body = x.page ? columnHtml(x) : x.open ? blocksHtml(x, i) : flatHtml(x);
   return (
-    `<article class="${cls}">${indexHtml(x)}${toggle}${x.page ? pageButton(i, -1) : ''}<div class="sentence-body">${body}</div>` +
+    `<article class="${cls}">${bookmarkButtonHtml(i)}${indexHtml(x)}${toggle}${x.page ? pageButton(i, -1) : ''}<div class="sentence-body">${body}</div>` +
     (x.open && x.columns.length ? pageButton(i, 1) : '') +
     copyButtonHtml(i) +
     '</article>'
+  );
+};
+/** 文の左上（インデックスの左）に置く、ブックマークのボタン。メモがあれば、マウスを乗せると出す */
+const bookmarkButtonHtml = (i: number) => {
+  const mark = bookmarkOf(i);
+  return (
+    `<button class="bookmark-button" type="button" data-sentence="${i}" aria-pressed="${!!mark}" aria-label="ブックマーク"` +
+    ` title="${escapeHtml(mark?.note || (mark ? 'ブックマークを外す' : 'ブックマークする'))}">${BOOKMARK_ICON}</button>`
   );
 };
 /** 文の左下に置く、英文をコピーするボタン（折りたたみ・展開・ページめくり中のどれでも、コピーするのは英文） */
@@ -236,6 +250,7 @@ export function render() {
   ST.sentences.forEach(x => {
     if (!x.open) x.page = 0;
   });
+  updateBookmarkMarks(); // 文ごとのブックマークを調べてから描く
   listEl.innerHTML = ST.sentences.map(sentenceHtml).join('');
   applyDepths(listEl);
   afterRender();
@@ -246,12 +261,14 @@ function focusTarget(active: HTMLElement) {
   if (active.classList.contains('page-button')) return `.page-button[data-step="${active.dataset.step}"]`;
   if (active.classList.contains('back-to-english')) return '.page-button[data-step="1"]';
   if (active.classList.contains('copy-sentence')) return '.copy-sentence';
+  if (active.classList.contains('bookmark-button')) return '.bookmark-button';
   return null;
 }
 /** 指定した文だけを描き直す（多数ある場合や、画面と文の数が合わないときは全体を描き直す） */
 export function renderSentences(indexes: number[]) {
   indexes = [...new Set(indexes)].filter(i => ST.sentences[i]);
   if (indexes.length > PARTIAL_RENDER_LIMIT || listEl.children.length !== ST.sentences.length) return render();
+  updateBookmarkMarks();
   // 1文ずつ作り直して差し替える（全体を描き直すと、長い本では遅く、スクロール位置やフォーカスも失われるため）
   const rendered = indexes.map(i => {
     const x = ST.sentences[i],
@@ -283,13 +300,14 @@ export function updateLastReadMark() {
   });
   if (last && !last.classList.contains('last-read')) last.classList.add('last-read');
 }
-/** 描き直したあと：ボタンの状態、ガイド線、保存と同期 */
+/** 描き直したあと：ボタンの状態、ガイド線、保存と同期、待っているブックマークの文への移動 */
 export function afterRender(rendered?: HTMLElement[]) {
   $('#undo').disabled = !ST.undoStack.length;
   $('#redo').disabled = !ST.redoStack.length;
   fitGuides(rendered);
   saveBook();
   schedulePush();
+  goToPendingBookmark(); // ブックマーク一覧から開いた本の中身が、同期で届いたとき
 }
 /** 検索ボタンの押された状態と、検索モードの案内を、いまの設定に合わせる */
 export function updateFindUi() {
@@ -311,9 +329,10 @@ export function fitGuides(sentences?: HTMLElement[]) {
       middle = (e: Element) => {
         const r = e.getBoundingClientRect();
         return r.top + r.height / 2 - top;
-      };
-    // 63px：先頭のブロックの中心がこれより上なら、⊖ ボタンと同じ行にある（線の引き方を変える）
-    measured.push([sn, blocks[0], middle(blocks[blocks.length - 1]), middle(blocks[0]) <= 63]);
+      },
+      toggleBottom = sn.querySelector('.toggle')!.getBoundingClientRect().bottom - top;
+    // 先頭のブロックの中心が ⊖ ボタンの下端（の6px下）より上なら、⊖ ボタンと同じ行にある（線の引き方を変える）
+    measured.push([sn, blocks[0], middle(blocks[blocks.length - 1]), middle(blocks[0]) <= toggleBottom + 6]);
   });
   measured.forEach(([sn, first, guide, near]) => {
     sn.style.setProperty('--guide-length', guide + 'px');
@@ -607,6 +626,12 @@ function loadSettings() {
  */
 function onListClick(e: MouseEvent) {
   const target = e.target as Element;
+  // ブックマークのボタン：付ける・外す
+  const bookmark = target.closest<HTMLElement>('.bookmark-button');
+  if (bookmark) {
+    toggleBookmark(+bookmark.dataset.sentence!);
+    return;
+  }
   // コピーボタン：その文の英文をクリップボードへ
   const copy = target.closest<HTMLButtonElement>('.copy-sentence');
   if (copy) {

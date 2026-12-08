@@ -536,6 +536,8 @@ test.describe('コピーボタン', () => {
       // 下端：文の下の余白に収まり、本文より下
       expect(sentence.y + sentence.height - (copy.y + copy.height)).toBeLessThan(8);
       expect(copy.y).toBeGreaterThanOrEqual(body.y + body.height);
+      // ⊕⊖ にも重ならない（1行の短い文でも）
+      expect(copy.y).toBeGreaterThanOrEqual(toggle.y + toggle.height);
       // 小さいボタン
       expect(copy.width).toBeLessThanOrEqual(24);
     }

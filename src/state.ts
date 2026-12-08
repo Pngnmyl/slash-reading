@@ -2,8 +2,9 @@
 import { updateFindUi } from './reader.js';
 import { $ } from './util.js';
 import type {
-  IconSettings,
   Block,
+  Bookmark,
+  IconSettings,
   Cfg,
   Collection,
   Entry,
@@ -82,6 +83,12 @@ export interface State {
   /** 一覧の保存に失敗している */
   itemsSaveFailed: boolean;
 
+  // ---- ブックマーク ----
+  /** ブックマーク（すべての本の分。削除したものも、削除の印を付けて残す） */
+  bookmarks: Bookmark[];
+  /** 本を開いたあとで移動するブックマークの番号（本の中身が同期で届くのを待つあいだも覚えておく） */
+  pendingBookmark: string | null;
+
   // ---- 取り込み ----
   /** 新しいリーディングリストの取り込み中（false なら、開いている本の取り込み直し） */
   importingNew: boolean;
@@ -147,12 +154,7 @@ export interface State {
   itemsReady: boolean;
   /** 最後に送った一覧（同じ内容は送らない） */
   itemsSent: string;
-  /** ⊕⊖ の画像の同期ファイル */
-  iconsDoc: DriveDoc | null;
-  /** 画像の同期ファイルを1回読み終えた（読む前に送ると、ほかの端末の画像を消してしまう） */
-  iconsReady: boolean;
-  /** 最後に送った（または同期先と同じだと分かった）画像の設定のJSON。同じなら送らない */
-  iconsSent: string;
+
   /** 開いている本の見張りをやめる */
   unwatchBook: (() => void) | null;
   /** 削除済みの本のDriveファイルの片付けを、この回の起動で済ませた */
@@ -181,6 +183,8 @@ export const ST: State = {
   moving: null,
   topNoteTimer: 0,
   itemsSaveFailed: false,
+  bookmarks: [],
+  pendingBookmark: null,
   importingNew: false,
   importRows: [],
   importPlan: null,
@@ -211,9 +215,7 @@ export const ST: State = {
   itemsDoc: null,
   itemsReady: false,
   itemsSent: '',
-  iconsDoc: null,
-  iconsReady: false,
-  iconsSent: '',
+
   unwatchBook: null,
   cleanedUp: false,
 };

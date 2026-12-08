@@ -5,8 +5,8 @@ import { findItem, parentOf, renderList, showList } from './library.js';
 import { ROOT, ST } from './state.js';
 import { $ } from './util.js';
 
-/** 履歴に記録する画面：取り込み画面、設定、本、フォルダ、⊕⊖の画像の画面 */
-export type Layer = 'import' | 'settings' | 'book' | 'folder' | 'icons';
+/** 履歴に記録する画面：取り込み画面、設定、本、フォルダ、⊕⊖の画像の画面、ブックマーク一覧 */
+export type Layer = 'import' | 'settings' | 'book' | 'folder' | 'icons' | 'bookmarks';
 /** 開いた順の画面（閉じたものも、「戻る」で飛ばすまでは残っている） */
 export const openLayers: Layer[] = [];
 /** ページを読み込んだ回ごとの印。再読み込みの前に記録した履歴は、この印が違うので見分けて飛ばす */
@@ -29,6 +29,8 @@ export function isLayerOpen(layer: Layer): boolean {
       return !$('#settings').hidden;
     case 'icons':
       return !$('#icon-editor').hidden;
+    case 'bookmarks':
+      return !$('#bookmarks').hidden;
     case 'book':
       return !!ST.curBook;
     case 'folder':
@@ -48,6 +50,9 @@ export function closeLayer(layer: Layer) {
       break;
     case 'icons':
       $('#icon-editor').hidden = true;
+      break;
+    case 'bookmarks':
+      $('#bookmarks').hidden = true;
       break;
     case 'book':
       showList();

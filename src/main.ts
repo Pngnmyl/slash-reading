@@ -8,6 +8,7 @@ import * as google from './google.js';
 import * as sync from './sync.js';
 import * as nav from './history.js';
 import * as icons from './icons.js';
+import * as bookmarks from './bookmarks.js';
 import { NEED_LOGIN } from './google.js';
 import { boot } from './library.js';
 import { ST, SYNC_KEY } from './state.js';
@@ -16,10 +17,13 @@ import { setSyncStatus, startSync, showSyncError, setSyncButtons } from './sync.
 // 動作確認用：自分のPCで開いたとき（localhost）だけ、内部の状態と関数をテストから見られるようにする。
 // 公開しているページ（github.io）では作らない（ログインのトークンなどを外から読めないようにするため）
 if (['localhost', '127.0.0.1'].includes(location.hostname))
-  window.SLR = { st: ST, fn: Object.assign({}, util, state, reader, importer, library, google, sync, nav, icons) };
+  window.SLR = {
+    st: ST,
+    fn: Object.assign({}, util, state, reader, importer, library, google, sync, nav, icons, bookmarks),
+  };
 
 // 画面の操作の受け付けを登録する
-for (const m of [reader, importer, sync, library, nav, icons]) m.init();
+for (const m of [reader, importer, sync, library, nav, icons, bookmarks]) m.init();
 
 // 一覧を表示する
 setSyncStatus('この端末のみ');
