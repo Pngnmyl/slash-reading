@@ -1,4 +1,5 @@
-// ブックマークのテスト：文の左上のボタンでの付け外し、置き場所、保存、ブックマーク一覧（メモ・削除・移動）、
+// ブックマークのテスト：文の左上のボタンでの付け外し、置き場所、保存、ブックマーク一覧（この本の分・すべての本の分、
+// メモ・削除・移動）、
 // 取り込み直しで文の順が変わっても付いたまま、端末どうしの同期
 import { test, expect, type App, type FakeDrive } from './helpers';
 
@@ -8,10 +9,16 @@ const LONG = Array.from({ length: 40 }, (_, i) => `This is sentence number ${i +
 
 /** i 番目の文のブックマークのボタン */
 const bookmarkButton = (app: App, i: number) => app.sentence(i).locator('.bookmark-button');
-/** 設定からブックマーク一覧を開く */
+/** 本の設定から、この本のブックマーク一覧を開く */
 async function openList(app: App) {
   await app.page.locator('#settings-button').click();
   await app.page.locator('#open-bookmarks').click();
+  await expect(app.page.locator('#bookmarks')).toBeVisible();
+}
+/** リーディングリスト一覧の画面（同期ボタンの下）から、すべての本のブックマーク一覧を開く */
+async function openAllList(app: App) {
+  if (await app.page.locator('#book').isVisible()) await app.backToList();
+  await app.page.locator('#open-all-bookmarks').click();
   await expect(app.page.locator('#bookmarks')).toBeVisible();
 }
 /** 一覧の行（英文で探す） */
@@ -82,7 +89,9 @@ test('インデックスのない文にも、同じ場所にボタンがある',
   expect(Math.abs(button.x + button.width / 2 - (toggle.x + toggle.width / 2))).toBeLessThan(1);
 });
 
-test('ブックマーク一覧：本ごとに並び、インデックスと英文が出る。メモを書ける・削除できる', async ({ app }) => {
+test('設定のブックマーク一覧は読んでいる本の分だけ。インデックスと英文が出る。メモを書ける・削除できる', async ({
+  app,
+}) => {
   await putIndexedBook(app);
   await app.openBook('索引つき');
   await bookmarkButton(app, 1).click();
@@ -93,14 +102,24 @@ test('ブックマーク一覧：本ごとに並び、インデックスと英�
   await bookmarkButton(app, 2).click();
 
   await openList(app);
-  // 本の名前の順。本の中は文の順
-  await expect(app.page.locator('#bookmark-list .bookmark-book')).toHaveText([SAMPLE, '索引つき']);
+  // 読んでいる本（サンプル）の分だけ。本の名前は見出しに出し、本ごとの見出しは付けない
+  await expect(app.page.locator('#bookmarks-title')).toHaveText(`この本のブックマーク（${SAMPLE}）`);
+  await expect(app.page.locator('#bookmark-list .bookmark-text')).toHaveText([sampleText]);
+  await expect(app.page.locator('#bookmark-list .bookmark-book')).toHaveCount(0);
+  await app.page.locator('#bookmarks-close').click();
+  // 別の本では、その本の分だけ（文の順。インデックスも出る）
+  await app.backToList();
+  await app.openBook('索引つき');
+  await openList(app);
   await expect(app.page.locator('#bookmark-list .bookmark-text')).toHaveText([
-    sampleText,
     'The first sentence is here.',
     'The second sentence follows.',
   ]);
   await expect(row(app, 'The second sentence').locator('.bookmark-label')).toHaveText('2 - 16');
+  await app.page.locator('#bookmarks-close').click();
+  await app.backToList();
+  await app.openBook(SAMPLE);
+  await openList(app);
 
   // メモ：書いて Enter で保存。再読み込みしても残り、文のボタンにマウスを乗せると出る
   await row(app, sampleText).locator('.bookmark-note').fill('ここを復習する');
@@ -119,11 +138,44 @@ test('ブックマーク一覧：本ごとに並び、インデックスと英�
   const remove = row(app, sampleText).locator('.bookmark-delete');
   await remove.click();
   await expect(remove).toHaveText('本当に削除');
-  await expect(app.page.locator('#bookmark-list .bookmark-row')).toHaveCount(3);
+  await expect(app.page.locator('#bookmark-list .bookmark-row')).toHaveCount(1);
   await remove.click();
-  await expect(app.page.locator('#bookmark-list .bookmark-row')).toHaveCount(2);
+  await expect(app.page.locator('#bookmark-list')).toContainText('この本にはブックマークはまだありません');
   await app.page.locator('#bookmarks-close').click();
   await expect(bookmarkButton(app, 2)).toHaveAttribute('aria-pressed', 'false');
+});
+
+test('すべての本のブックマークは、リーディングリスト一覧の同期ボタンの下から開く。本ごとに並ぶ', async ({ app }) => {
+  await putIndexedBook(app);
+  // 置き場所：同期ボタンのすぐ下
+  const [sync, all] = await Promise.all(
+    ['#library-sync-button', '#open-all-bookmarks'].map(async id => (await app.page.locator(id).boundingBox())!),
+  );
+  expect(all.y).toBeGreaterThanOrEqual(sync.y + sync.height);
+  expect(all.y - (sync.y + sync.height)).toBeLessThan(12);
+  // 本の画面では出さない（本の画面の一覧は、設定の「この本のブックマーク…」）
+  await app.openBook('索引つき');
+  await expect(app.page.locator('#open-all-bookmarks')).toBeHidden();
+  await bookmarkButton(app, 1).click();
+  await bookmarkButton(app, 0).click();
+  await app.backToList();
+  await app.openBook(SAMPLE);
+  const sampleText = await app.run(S => S.st.sentences[2].text);
+  await bookmarkButton(app, 2).click();
+
+  await openAllList(app);
+  await expect(app.page.locator('#bookmarks-title')).toHaveText('すべての本のブックマーク');
+  // 本の名前の順。本の中は文の順
+  await expect(app.page.locator('#bookmark-list .bookmark-book')).toHaveText([SAMPLE, '索引つき']);
+  await expect(app.page.locator('#bookmark-list .bookmark-text')).toHaveText([
+    sampleText,
+    'The first sentence is here.',
+    'The second sentence follows.',
+  ]);
+  // 「戻る」で閉じると、リーディングリスト一覧に戻る
+  await app.page.goBack();
+  await expect(app.page.locator('#bookmarks')).toBeHidden();
+  await expect(app.page.locator('#library')).toBeVisible();
 });
 
 test('一覧から押すと、その本を開いて、その文へ移動する（「戻る」で一覧を閉じられる）', async ({ app }) => {
@@ -132,18 +184,19 @@ test('一覧から押すと、その本を開いて、その文へ移動する�
   await bookmarkButton(app, 33).click();
   await app.backToList();
   await app.openBook(SAMPLE);
-  await openList(app);
   // 「戻る」で一覧を閉じる
+  await openList(app);
   await app.page.goBack();
   await expect(app.page.locator('#bookmarks')).toBeHidden();
-  await openList(app);
+  // すべての本の一覧から、別の本のブックマークへ
+  await openAllList(app);
   await row(app, LONG[33]).locator('.bookmark-go').click();
   await expect(app.page.locator('#bookmarks')).toBeHidden();
   await expect(app.page.locator('#book-title')).toHaveText('長い本');
   await expect(app.sentence(33)).toHaveClass(/bookmark-target/);
   await expect(app.sentence(33)).toBeInViewport();
   await expect(app.sentence(0)).not.toBeInViewport();
-  // 同じ本の中でも移動できる
+  // 同じ本の中でも（この本の一覧から）移動できる
   await app.page.evaluate(() => scrollTo(0, 0));
   await openList(app);
   await row(app, LONG[33]).locator('.bookmark-go').click();
@@ -156,8 +209,7 @@ test('削除した本のブックマークは、一覧に出さない', async ({
   await app.backToList();
   await app.row('消す本').locator('[data-delete]').click();
   await app.row('消す本').locator('[data-delete]').click();
-  await app.openBook(SAMPLE);
-  await openList(app);
+  await openAllList(app);
   await expect(app.page.locator('#bookmark-list')).toContainText('ブックマークはまだありません');
 });
 
@@ -301,8 +353,7 @@ test.describe('ブックマークの同期', () => {
     const b = await device();
     // 本の中身の読み込みを遅らせる（一覧から開いたとき、まだ中身がない状態にする）
     await b.startSync();
-    await b.openBook(SAMPLE);
-    await openList(b);
+    await openAllList(b);
     drive.readDelay = 1500;
     await row(b, LONG[30]).locator('.bookmark-go').click();
     await expect(b.page.locator('#book-title')).toHaveText('長い本');

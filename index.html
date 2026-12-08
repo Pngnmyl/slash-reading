@@ -13,7 +13,10 @@
 <link rel="stylesheet" href="css/style.css"></head><body>
 <h1>スラッシュリーディング・ツリー</h1>
 <!-- リーディングリスト一覧の画面 -->
-<div id="library"><p class="hint sync-status">同期：未接続</p><p id="save-warning" class="hint" role="status"></p><p id="library-note" class="hint" role="status"></p><button id="library-sync-button" class="sync-button">Googleでログインして同期を始める</button><div class="sort-bar"><label>並び順<select id="sort-mode"><option value="read">最後に読んだ順</option><option value="date">取り込み日付順（新しい順）</option><option value="name">名前順</option><option value="manual">手動順</option></select></label><button id="manual-sort" hidden>手動で並び替え</button></div>
+<div id="library"><p class="hint sync-status">同期：未接続</p><p id="save-warning" class="hint" role="status"></p><p id="library-note" class="hint" role="status"></p><button id="library-sync-button" class="sync-button">Googleでログインして同期を始める</button>
+<!-- すべての本のブックマーク（本の設定の一覧は、読んでいる本の分だけ） -->
+<button id="open-all-bookmarks">すべての本のブックマーク…</button>
+<div class="sort-bar"><label>並び順<select id="sort-mode"><option value="read">最後に読んだ順</option><option value="date">取り込み日付順（新しい順）</option><option value="name">名前順</option><option value="manual">手動順</option></select></label><button id="manual-sort" hidden>手動で並び替え</button></div>
 <div id="folder-path" hidden><button id="folder-up">← 上の階層</button> <b id="folder-name"></b></div>
 <div id="items"></div><div class="list-actions"><button id="new-folder">新しいフォルダ</button><button id="new-import">新しいリーディングリストを取り込む</button></div></div>
 <!-- 本の画面（文は JS が #sentences に描く） -->
@@ -31,7 +34,7 @@
 <label>文字サイズ<input type="range" id="setting-font-size" min="14" max="32" value="18"></label>
 <button id="open-import-settings">取り込み設定…</button>
 <button id="open-icon-editor">⊕⊖の画像…</button>
-<button id="open-bookmarks">ブックマーク一覧…</button>
+<button id="open-bookmarks">この本のブックマーク…</button>
 <p id="settings-sync-status" class="hint sync-status">同期：未接続</p>
 <button id="settings-sync-button" class="sync-button">Googleでログインして同期を始める</button>
 </div>
@@ -72,10 +75,10 @@
 <p id="icon-message" role="status"></p>
 <div class="import-actions"><button id="icon-editor-close">閉じる</button></div>
 </div></section>
-<!-- ブックマーク一覧の画面（設定の「ブックマーク一覧…」で開く）。すべての本のブックマークを本ごとに並べ、
-     押すとその文へ移動する。メモの記入と削除もここで行う。中身は JS が #bookmark-list に描く。同期中はDriveで同期する -->
+<!-- ブックマーク一覧の画面。本の設定の「この本のブックマーク…」では読んでいる本の分だけ、リーディングリスト一覧の
+     「すべての本のブックマーク…」ではすべての本の分を本ごとに並べる。押すとその文へ移動する。メモの記入と削除もここで行う。中身は JS が #bookmark-list に描く。同期中はDriveで同期する -->
 <section id="bookmarks" hidden><div class="sheet">
-<h2>ブックマーク</h2>
+<h2 id="bookmarks-title">ブックマーク</h2>
 <p class="hint">文の左上のボタンで付けたブックマークです。押すとその文へ移動します。メモも書けます。同期中は、ほかの端末にも送ります。</p>
 <div id="bookmark-list"></div>
 <p id="bookmark-message" role="status"></p>

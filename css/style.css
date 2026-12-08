@@ -996,6 +996,7 @@ a.word {
 #open-import-settings,
 #open-icon-editor,
 #open-bookmarks,
+#open-all-bookmarks,
 #settings-sync-button,
 #library-sync-button {
   min-height: 44px;
@@ -1010,6 +1011,7 @@ a.word {
 #open-import-settings,
 #open-icon-editor,
 #open-bookmarks,
+#open-all-bookmarks,
 #settings-sync-button,
 #library-sync-button {
   width: 100%;

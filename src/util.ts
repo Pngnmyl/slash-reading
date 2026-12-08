@@ -29,6 +29,8 @@ interface Static {
   '#icon-message': HTMLParagraphElement;
   '#icon-library': HTMLDivElement;
   '#open-bookmarks': HTMLButtonElement;
+  '#open-all-bookmarks': HTMLButtonElement;
+  '#bookmarks-title': HTMLHeadingElement;
   '#bookmarks': HTMLElement;
   '#bookmarks-close': HTMLButtonElement;
   '#bookmark-list': HTMLDivElement;
