@@ -3,7 +3,11 @@
 - 機能を追加・変更するときは、必ずテストも追加・更新する（tests/*.spec.ts）。
   不具合を直すときは、その不具合を再現するテストを加え、直す前のコードでは失敗することを確かめる。
 - ソースは src/*.ts（TypeScript）。js/ は変換結果なのでリポジトリに入れない。
-- 確認：`npm run check`（型チェック）、`npm test`（変換＋Playwrightのテスト）。
+- 確認：`npm run check`（型チェックと書式の確認）、`npm test`（変換＋Playwrightのテスト）。書式は `npm run format` で整える（Prettier）。
+- 名前は、略さずに意味が分かるものにする（例：`ST.curBook`、`renderSentences`）。決まった値は名前の付いた定数にする。
+  ただし、保存データ・同期データ・一覧の項目名（SavedBook、Payload、Entry、Block の短い名前）は、
+  保存済みのデータやほかの端末との互換のため変えない。
+- 関数には、何をするか・なぜそうするかを日本語の説明（/** … */）で書く。
 - テストの共通部品は tests/helpers.ts（偽のGoogleログイン・ドライブ・スプレッドシート、アプリ操作の道具）。
   どのテストでも、ページのエラーとCSP違反があれば失敗になる。
 - 公開は GitHub Actions（.github/workflows/pages.yml）：main に push すると、型チェックとテストに合格したときだけ公開される。

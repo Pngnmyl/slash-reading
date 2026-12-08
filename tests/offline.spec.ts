@@ -5,9 +5,11 @@ import { test, expect } from './helpers';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 /** sw.js の FILES（オフライン用に保存するファイル） */
-const FILES = [...readFileSync(ROOT + 'sw.js', 'utf8').match(/const FILES = \[([^\]]*)\]/)![1].matchAll(/'([^']*)'/g)].map(
-  m => m[1],
-);
+const FILES = [
+  ...readFileSync(ROOT + 'sw.js', 'utf8')
+    .match(/const FILES = \[([^\]]*)\]/)![1]
+    .matchAll(/'([^']*)'/g),
+].map(m => m[1]);
 
 test('sw.js の保存リストに、アプリのファイルがすべて入っていて、どれも実在する', () => {
   const js = readdirSync(ROOT + 'js')

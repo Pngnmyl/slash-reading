@@ -82,7 +82,7 @@ test('削除は2回押して確定。フォルダは中身ごと削除する', a
   expect(await app.listNames()).toEqual([]);
   expect(await app.page.evaluate(id => localStorage.getItem('slr-b-' + id), id)).toBeNull();
   // 削除の印は残る（ほかの端末に削除を伝えるため）
-  expect(await app.run(S => S.st.IDX.filter(b => b.del).length)).toBe(3);
+  expect(await app.run(S => S.st.items.filter(b => b.del).length)).toBe(3);
 });
 
 test('並び順：最後に読んだ順・作った順・名前順・手動。並び順はフォルダごとに保存する', async ({ app }) => {

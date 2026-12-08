@@ -69,8 +69,8 @@ export function $<K extends keyof Dynamic>(q: K): Dynamic[K] | null;
 export function $(q: string): Element | null {
   return document.querySelector(q);
 }
-export const L = $('#list');
-export const esc = (s: unknown): string =>
+export const listEl = $('#list');
+export const escapeHtml = (s: unknown): string =>
   String(s).replace(
     /[&<>"']/g,
     c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string,

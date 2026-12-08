@@ -4,12 +4,14 @@
   "type": "module",
   "scripts": {
     "build": "tsc -p .",
-    "check": "tsc -p . --noEmit && tsc -p tests",
+    "check": "tsc -p . --noEmit && tsc -p tests && prettier --check src tests *.ts",
+    "format": "prettier --write src tests *.ts",
     "test": "npm run build && playwright test"
   },
   "devDependencies": {
     "@playwright/test": "1.63.0",
     "@types/node": "22.20.7",
+    "prettier": "3.8.1",
     "typescript": "6.0.3"
   }
 }

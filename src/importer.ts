@@ -1,65 +1,100 @@
-// 取り込み：貼り付け・ファイル・スプレッドシートの読み込み、区切りの判定、反映
-import { SUP, gj, gst, gtoken } from './google.js';
-import { hpush } from './history.js';
-import { openBook, saveIdx } from './library.js';
+// 取り込み：貼り付け・ファイル・スプレッドシートの読み込み、区切りと文字コードの判定、列の割り当て、反映
+import { SUPERSEDED, sheetsGet, showLoginState, getToken } from './google.js';
+import { pushLayer } from './history.js';
+import { openBook, saveItems } from './library.js';
 import { render } from './reader.js';
-import { ST, mk, save } from './state.js';
-import { $, esc } from './util.js';
+import { ST, makeSentence, saveBook } from './state.js';
+import { $, escapeHtml } from './util.js';
 import type { PlanRow, Sentence, SheetSrc } from './types.js';
-/** 列の番号を A, B, C… に */
-export const colN = (i: number) => String.fromCharCode(65 + i);
-// 区切り文字d：'\t'（タブ）、','（カンマ）、''（区切りなし＝1行を1列として扱う）。引用符は、項目の先頭にあるときだけ引用符として扱う
-export function parse(t: string, d?: string | null): string[][] {
-  if (d == null) d = delim(t, false);
-  if (d === '')
-    return t
-      .split(/\r\n|\n|\r/)
+
+/** 区切りの種類：タブ、カンマ、区切りなし（1行を1列として扱う） */
+type Delimiter = '\t' | ',' | '';
+/** 見出しを付けていない列の名前に使う：0 → A、1 → B … */
+export const columnName = (i: number) => String.fromCharCode(65 + i);
+const LINE_BREAK = /\r\n|\n|\r/;
+
+// ---- 表の読み取り ----
+
+/**
+ * 文字列を表（行ごとの列の配列）にする。空の行は除く。
+ * 引用符（"）は項目の先頭にあるときだけ囲みとして扱い、中の区切り・改行・二重の引用符（""）をそのまま読む。
+ * 区切りを省略すると、自動で判定する（貼り付けとして）
+ */
+export function parseTable(text: string, delimiter?: string | null): string[][] {
+  if (delimiter == null) delimiter = detectDelimiter(text, false);
+  if (delimiter === '')
+    return text
+      .split(LINE_BREAK)
       .filter(s => s.trim())
       .map(s => [s]);
   const rows: string[][] = [];
-  let r: string[] = [],
-    c = '',
-    q = false;
-  for (let i = 0; i < t.length; i++) {
-    const ch = t[i];
-    if (q) {
-      if (ch === '"') {
-        if (t[i + 1] === '"') {
-          c += '"';
-          i++;
-        } else q = false;
-      } else c += ch;
-    } else if (ch === '"' && c === '') q = true;
-    else if (ch === d) {
-      r.push(c);
-      c = '';
+  let row: string[] = [],
+    cell = '',
+    quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quoted) {
+      if (ch !== '"') cell += ch;
+      else if (text[i + 1] === '"') {
+        cell += '"';
+        i++;
+      } else quoted = false;
+    } else if (ch === '"' && cell === '') quoted = true;
+    else if (ch === delimiter) {
+      row.push(cell);
+      cell = '';
     } else if (ch === '\n' || ch === '\r') {
-      if (ch === '\r' && t[i + 1] === '\n') i++;
-      r.push(c);
-      rows.push(r);
-      r = [];
-      c = '';
-    } else c += ch;
+      if (ch === '\r' && text[i + 1] === '\n') i++;
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = '';
+    } else cell += ch;
   }
-  if (c || r.length) {
-    r.push(c);
-    rows.push(r);
+  if (cell || row.length) {
+    row.push(cell);
+    rows.push(row);
   }
   return rows.filter(r => r.some(v => v.trim()));
 }
-// 区切り文字の自動判定：1行目にタブがあればタブ。ファイルから読んだときだけ、全行の列数がそろった2列以上ならカンマ。それ以外は区切りなし（貼り付けにカンマが入っていても、英文の一部と見なす）
-export function delim(t: string, file: boolean): string {
-  if (t.split(/\r\n|\n|\r/, 1)[0].includes('\t')) return '\t';
-  if (!file) return '';
-  const rs = parse(t, ',');
-  return rs.length && rs[0].length >= 2 && rs.every(r => r.length === rs[0].length) ? ',' : '';
+/**
+ * 区切りの自動判定：1行目にタブがあればタブ。ファイルから読んだときだけ、全行の列数がそろった2列以上ならカンマ。
+ * それ以外は区切りなし（貼り付けにカンマが入っていても、英文の一部と見なす）
+ */
+export function detectDelimiter(text: string, fromFile: boolean): Delimiter {
+  if (text.split(LINE_BREAK, 1)[0].includes('\t')) return '\t';
+  if (!fromFile) return '';
+  const rows = parseTable(text, ',');
+  return rows.length && rows[0].length >= 2 && rows.every(r => r.length === rows[0].length) ? ',' : '';
 }
-export function resetIm() {
-  ST.IMG++;
-  ST.PL = null;
-  ST.RAW = [];
-  ST.FF = false;
-  ST.HT = false;
+/**
+ * ファイルの文字コードを判定して読む：先頭の印（BOM）でUTF-16（LE/BE）、印がなくてもUTF-16らしい並びならUTF-16。
+ * それ以外はUTF-8、UTF-8として読めなければShift_JIS
+ */
+export function decodeText(buf: ArrayBuffer): string {
+  const b = new Uint8Array(buf),
+    decode = (encoding: string, opts?: TextDecoderOptions) => new TextDecoder(encoding, opts).decode(buf);
+  if (b[0] === 0xff && b[1] === 0xfe) return decode('utf-16le');
+  if (b[0] === 0xfe && b[1] === 0xff) return decode('utf-16be');
+  // 英数字のUTF-16は、1バイトおきに0が並ぶ
+  if (b.length >= 4 && b[0] && !b[1] && b[2] && !b[3]) return decode('utf-16le');
+  if (b.length >= 4 && !b[0] && b[1] && !b[2] && b[3]) return decode('utf-16be');
+  try {
+    return decode('utf-8', { fatal: true });
+  } catch (e) {
+    return decode('shift_jis');
+  }
+}
+
+// ---- 取り込み画面 ----
+
+/** 取り込み画面を空にする（読み込み途中の内容も捨てる）。遅れて届く読み込みは importGen の違いで見分けて捨てる */
+export function resetImport() {
+  ST.importGen++;
+  ST.importPlan = null;
+  ST.importRows = [];
+  ST.importFromFile = false;
+  ST.headerTouched = false;
   $('#im-dl').value = '';
   $('#im-t').value = '';
   $('#im-m').innerHTML = '';
@@ -68,208 +103,223 @@ export function resetIm() {
   $('#im-s').textContent = '';
   $('#im-ok').hidden = true;
 }
-export function read() {
-  ST.PL = null;
+/** 英語らしい列（「単語 単語」を含む行がいちばん多い列）を、英文の列と見なす */
+function guessEnglishColumn(body: string[][], columns: number[]) {
+  let best = 0,
+    bestCount = -1;
+  for (const i of columns) {
+    const count = body.filter(r => /[A-Za-z]+ [A-Za-z]+/.test(r[i] || '')).length;
+    if (count > bestCount) {
+      bestCount = count;
+      best = i;
+    }
+  }
+  return best;
+}
+/** 見出しが「ID」「番号」「No」の列を、IDの列と見なす（なければ -1） */
+function guessIdColumn(header: string[], columns: number[], english: number) {
+  return columns.find(i => i !== english && /^(id|番号|no\.?)$/i.test((header[i] || '').trim())) ?? -1;
+}
+/** 貼り付け欄の内容を読み取り、列の割り当てと、先頭の数行の見本を表示する */
+export function readImportText() {
+  ST.importPlan = null;
   $('#im-ok').hidden = true;
   $('#im-s').textContent = '';
-  const dl = $('#im-dl').value,
-    txt = $('#im-t').value.replace(/^\uFEFF/, ''),
-    dd = dl === '' ? delim(txt, ST.FF) : dl === 'n' ? '' : dl;
-  ST.RAW = parse(txt, dd);
+  const chosen = $('#im-dl').value,
+    text = $('#im-t').value.replace(/^﻿/, ''),
+    delimiter = chosen === '' ? detectDelimiter(text, ST.importFromFile) : chosen === 'n' ? '' : chosen;
+  ST.importRows = parseTable(text, delimiter);
+  const delimiterName =
+    delimiter === '\t' ? 'タブ区切り' : delimiter === ',' ? 'カンマ区切り' : '区切りなし（1行が1文）';
   $('#im-dh').textContent =
-    dl === '' && txt.trim()
-      ? '判定：' +
-        (dd === '\t' ? 'タブ区切り' : dd === ',' ? 'カンマ区切り' : '区切りなし（1行が1文）') +
-        '。違うときは上の「区切り文字」で選んでください。'
-      : '';
-  if (!ST.RAW.length) {
+    chosen === '' && text.trim() ? `判定：${delimiterName}。違うときは上の「区切り文字」で選んでください。` : '';
+  const rows = ST.importRows;
+  if (!rows.length) {
     $('#im-m').innerHTML = '';
     $('#im-p').innerHTML = '';
     return;
   }
-  const n = ST.RAW.reduce((a, r) => Math.max(a, r.length), 0);
-  if (!ST.HT) $('#im-h').checked = !(n === 1 && ST.RAW[0].some(c => c.trim().split(/\s+/).length >= 4)); // 1列で、1行目が文らしければ見出しなし
-  const h = $('#im-h').checked,
-    nm = (i: number) => (h && ST.RAW[0][i] && ST.RAW[0][i].trim() ? ST.RAW[0][i].trim() : '列' + colN(i)),
-    body = ST.RAW.slice(h ? 1 : 0),
-    idx = [...Array(n).keys()];
-  let en = 0,
-    best = -1;
-  for (const i of idx) {
-    const c = body.filter(r => /[A-Za-z]+ [A-Za-z]+/.test(r[i] || '')).length;
-    if (c > best) {
-      best = c;
-      en = i;
-    }
-  }
-  let id = -1;
-  if (h)
-    for (const i of idx)
-      if (i !== en && /^(id|番号|no\.?)$/i.test((ST.RAW[0][i] || '').trim())) {
-        id = i;
-        break;
-      }
-  const opt = (i: number, s: boolean) => `<option value="${i}"${s ? ' selected' : ''}>${esc(nm(i))}</option>`;
+  const width = rows.reduce((a, r) => Math.max(a, r.length), 0);
+  // 利用者が選んでいなければ：1列で、1行目が文らしい（4語以上）なら見出しなし、それ以外は見出しあり
+  if (!ST.headerTouched) $('#im-h').checked = !(width === 1 && rows[0].some(c => c.trim().split(/\s+/).length >= 4));
+  const hasHeader = $('#im-h').checked,
+    header = rows[0],
+    body = rows.slice(hasHeader ? 1 : 0),
+    columns = [...Array(width).keys()],
+    nameOf = (i: number) => (hasHeader && header[i]?.trim() ? header[i].trim() : '列' + columnName(i)),
+    english = guessEnglishColumn(body, columns),
+    id = hasHeader ? guessIdColumn(header, columns, english) : -1;
+  const option = (i: number, selected: boolean) =>
+    `<option value="${i}"${selected ? ' selected' : ''}>${escapeHtml(nameOf(i))}</option>`;
+  const shown = (i: number) =>
+    `<label><input type="checkbox" class="dc" value="${i}"${i !== english && i !== id ? ' checked' : ''}> ${escapeHtml(nameOf(i))}</label>`;
   $('#im-m').innerHTML =
-    `<label>英文の列<select id="im-en">${idx.map(i => opt(i, i === en)).join('')}</select></label><label>IDの列<select id="im-id"><option value="-1">なし（英文で照合）</option>${idx.map(i => opt(i, i === id)).join('')}</select></label><fieldset><legend>表示用の列</legend>${idx.map(i => `<label><input type="checkbox" class="dc" value="${i}"${i !== en && i !== id ? ' checked' : ''}> ${esc(nm(i))}</label>`).join('')}</fieldset>`;
+    `<label>英文の列<select id="im-en">${columns.map(i => option(i, i === english)).join('')}</select></label>` +
+    `<label>IDの列<select id="im-id"><option value="-1">なし（英文で照合）</option>${columns.map(i => option(i, i === id)).join('')}</select></label>` +
+    `<fieldset><legend>表示用の列</legend>${columns.map(shown).join('')}</fieldset>`;
+  const cells = (r: string[]) => columns.map(i => `<td>${escapeHtml((r[i] || '').slice(0, 40))}</td>`).join('');
   $('#im-p').innerHTML =
-    '<table><tr class="hd">' +
-    idx.map(i => `<td>${esc(nm(i))}</td>`).join('') +
-    '</tr>' +
+    `<table><tr class="hd">${columns.map(i => `<td>${escapeHtml(nameOf(i))}</td>`).join('')}</tr>` +
     body
       .slice(0, 3)
-      .map(r => '<tr>' + idx.map(i => `<td>${esc((r[i] || '').slice(0, 40))}</td>`).join('') + '</tr>')
+      .map(r => `<tr>${cells(r)}</tr>`)
       .join('') +
     '</table>';
 }
-export function plan() {
-  if (!ST.RAW.length) {
+/**
+ * 今の本の文と照らし合わせるための鍵：IDがあればID、なければ英文（同じ英文が複数あれば、何番目かも付ける）。
+ * seen は英文ごとの出てきた回数（呼ぶ側で、今の本用と取り込む表用に別々に用意する）
+ */
+const matchKey = (id: string, text: string, seen: Record<string, number>) => {
+  if (id) return 'i:' + id;
+  const k = 't:' + text;
+  seen[k] = (seen[k] || 0) + 1;
+  return k + '#' + seen[k];
+};
+/** 列の割り当てに従って表を文に変え、今の本と照らし合わせて、反映の内容（件数）を表示する */
+export function planImport() {
+  if (!ST.importRows.length) {
     $('#im-s').textContent = '読み込むデータがありません';
     return;
   }
-  const h = $('#im-h').checked,
-    en = +$('#im-en')!.value,
+  const hasHeader = $('#im-h').checked,
+    english = +$('#im-en')!.value,
     id = +$('#im-id')!.value,
-    disp = [...document.querySelectorAll<HTMLInputElement>('#im-m .dc:checked')].map(e => +e.value);
-  const ky = (r: { id: string; t: string }, c: Record<string, number>) => {
-    if (r.id) return 'i:' + r.id;
-    const k = 't:' + r.t;
-    c[k] = (c[k] || 0) + 1;
-    return k + '#' + c[k];
-  };
-  const old = new Map<string, Sentence>(),
-    c0: Record<string, number> = {},
-    c1: Record<string, number> = {};
-  (ST.NEWM ? [] : ST.S).forEach(x => old.set(ky(x, c0), x));
-  const N: PlanRow[] = ST.RAW.slice(h ? 1 : 0)
-    .map((r): PlanRow => ({
-      t: (r[en] || '').trim().replace(/\s+/g, ' '),
-      id: id >= 0 ? (r[id] || '').trim() : '',
-      x: disp.map(j => r[j] || ''),
-    }))
+    shown = [...document.querySelectorAll<HTMLInputElement>('#im-m .dc:checked')].map(e => +e.value);
+  const current = new Map<string, Sentence>(),
+    seenCurrent: Record<string, number> = {},
+    seenNew: Record<string, number> = {};
+  (ST.importingNew ? [] : ST.sentences).forEach(x => current.set(matchKey(x.id, x.text, seenCurrent), x));
+  const rows: PlanRow[] = ST.importRows
+    .slice(hasHeader ? 1 : 0)
+    .map(
+      (r): PlanRow => ({
+        t: (r[english] || '').trim().replace(/\s+/g, ' '),
+        id: id >= 0 ? (r[id] || '').trim() : '',
+        x: shown.map(j => r[j] || ''),
+      }),
+    )
     .filter(r => r.t);
-  let a = 0,
-    b = 0,
-    k = 0;
-  N.forEach(r => {
-    const key = ky(r, c1),
-      o = old.get(key);
-    r.o = o;
-    if (!o) a++;
-    else if (o.t !== r.t) b++;
-    else k++;
-    old.delete(key);
-  });
-  if (!N.length) {
-    ST.PL = null;
+  let added = 0,
+    changed = 0,
+    kept = 0;
+  for (const r of rows) {
+    const key = matchKey(r.id, r.t, seenNew);
+    r.old = current.get(key);
+    if (!r.old) added++;
+    else if (r.old.text !== r.t) changed++;
+    else kept++;
+    current.delete(key);
+  }
+  if (!rows.length) {
+    ST.importPlan = null;
     $('#im-ok').hidden = true;
-    $('#im-s').textContent =
-      '英文が1文も見つかりません。「英文の列」の選択と、「1行目は見出し」を確認してください。';
+    $('#im-s').textContent = '英文が1文も見つかりません。「英文の列」の選択と、「1行目は見出し」を確認してください。';
     return;
   }
-  ST.PL = {
-    N,
+  ST.importPlan = {
+    rows,
     cfg: {
-      src: ST.SRC,
-      en,
+      src: ST.sheetSrc,
+      en: english,
       id,
-      disp,
-      head: disp.map(j => (h ? (ST.RAW[0][j] || '').trim() : '列' + colN(j))),
+      disp: shown,
+      head: shown.map(j => (hasHeader ? (ST.importRows[0][j] || '').trim() : '列' + columnName(j))),
     },
-    newm: ST.NEWM,
-    book: ST.NEWM ? null : ST.CUR,
-    lu: ST.LU,
+    isNew: ST.importingNew,
+    book: ST.importingNew ? null : ST.curBook,
+    importedAt: ST.importedAt,
   };
+  const removed = current.size;
   $('#im-s').textContent =
-    `${N.length}文を読み込みます（新規${a}・変更${b}（状態を破棄）・削除${old.size}・維持${k}）`;
+    `${rows.length}文を読み込みます（新規${added}・変更${changed}（状態を破棄）・削除${removed}・維持${kept}）`;
   $('#im-ok').hidden = false;
 }
-export function apply() {
-  const PL = ST.PL;
-  if (!PL) return;
-  if (PL.newm !== ST.NEWM || (!PL.newm && (PL.book !== ST.CUR || PL.lu !== ST.LU))) {
-    ST.PL = null;
+/** 読み込んだ内容を反映する（新しいリーディングリストを作る、または今の本を取り込み直す） */
+export function applyImport() {
+  const plan = ST.importPlan;
+  if (!plan) return;
+  // 読み込んだあとに、開いている本が変わった、またはほかの画面で取り込み直された：古い読み込みは反映しない
+  const stale =
+    plan.isNew !== ST.importingNew || (!plan.isNew && (plan.book !== ST.curBook || plan.importedAt !== ST.importedAt));
+  if (stale) {
+    ST.importPlan = null;
     $('#im-ok').hidden = true;
     $('#im-s').textContent =
       '読み込んだあとに、リーディングリストが切り替わったか、ほかの画面で取り込み直されました。もう一度「読み込み」を押してください。';
     return;
   }
-  if (ST.NEWM) {
+  if (ST.importingNew) {
     const id = Date.now().toString(36),
-      nm = $('#im-n').value.trim() || '新しいリーディングリスト';
-    ST.S = PL.N.map(r => mk(r));
-    ST.CFG = PL.cfg;
-    ST.LU = Date.now();
-    ST.LS = 0;
-    ST.LT = 0;
-    ST.CUR = id;
-    save();
-    ST.IDX.push({
+      name = $('#im-n').value.trim() || '新しいリーディングリスト';
+    ST.sentences = plan.rows.map(r => makeSentence(r));
+    ST.cfg = plan.cfg;
+    ST.importedAt = Date.now();
+    ST.lastSentence = 0;
+    ST.lastSentenceAt = 0;
+    ST.curBook = id;
+    saveBook();
+    ST.items.push({
       id,
-      name: nm,
-      n: ST.S.length,
-      p: ST.CURF,
+      name,
+      n: ST.sentences.length,
+      p: ST.curFolder,
       cd: Date.now(),
       rd: Date.now(),
       ts: Date.now(),
       ord: Date.now(),
     });
-    saveIdx();
-    ST.PL = null;
+    saveItems();
+    ST.importPlan = null;
     $('#im').hidden = true;
-    ST.CUR = null;
+    ST.curBook = null;
     openBook(id);
     return;
   }
-  ST.S = PL.N.map(r => {
-    const s = mk(r);
-    if (r.o && r.o.t === r.t) {
-      s.b = r.o.b;
-      s.open = r.o.open;
+  // 取り込み直し：英文が同じ文は、分割と展開の状態を引き継ぐ
+  ST.sentences = plan.rows.map(r => {
+    const s = makeSentence(r);
+    if (r.old && r.old.text === r.t) {
+      s.blocks = r.old.blocks;
+      s.open = r.old.open;
     }
     return s;
   });
-  ST.CFG = PL.cfg;
-  ST.LU = Date.now();
-  ST.U = [];
-  ST.R = [];
-  ST.PL = null;
+  ST.cfg = plan.cfg;
+  ST.importedAt = Date.now();
+  ST.undoStack = [];
+  ST.redoStack = [];
+  ST.importPlan = null;
   $('#im').hidden = true;
-  const e = ST.IDX.find(b => b.id === ST.CUR),
-    nm = $('#im-n').value.trim();
-  if (e) {
-    e.n = ST.S.length;
-    if (nm) e.name = nm;
-    e.ts = Date.now();
-    saveIdx();
-    $('#bt').textContent = e.name;
+  const item = ST.items.find(b => b.id === ST.curBook),
+    name = $('#im-n').value.trim();
+  if (item) {
+    item.n = ST.sentences.length;
+    if (name) item.name = name;
+    item.ts = Date.now();
+    saveItems();
+    $('#bt').textContent = item.name;
   }
   render();
 }
-// 文字コードの判定：先頭の印（BOM）でUTF-16（LE/BE）、印がなくてもUTF-16らしい並びならUTF-16。それ以外はUTF-8、だめならShift_JIS
-export function decodeText(buf: ArrayBuffer): string {
-  const u = new Uint8Array(buf),
-    D = (e: string, o?: TextDecoderOptions) => new TextDecoder(e, o).decode(buf);
-  if (u[0] === 0xff && u[1] === 0xfe) return D('utf-16le');
-  if (u[0] === 0xfe && u[1] === 0xff) return D('utf-16be');
-  if (u.length >= 4 && u[0] && !u[1] && u[2] && !u[3]) return D('utf-16le');
-  if (u.length >= 4 && !u[0] && u[1] && !u[2] && u[3]) return D('utf-16be');
-  try {
-    return D('utf-8', { fatal: true });
-  } catch (e) {
-    return D('shift_jis');
-  }
+/** 名前の欄が空か、自動で入れた名前のままなら、name を入れる（利用者が入力した名前は変えない） */
+function suggestName(name: string) {
+  const box = $('#im-n');
+  if (!box.value || box.value === ST.autoName) box.value = ST.autoName = name;
 }
-export const gmsg = (t?: string) => {
-  $('#gs-m').textContent = t || '';
+
+// ---- スプレッドシート ----
+
+export const showSheetMessage = (message?: string) => {
+  $('#gs-m').textContent = message || '';
 };
 /** URL（またはID）からスプレッドシートのIDを取り出す */
-export const sid = (u: string) => {
-  const m = /\/spreadsheets\/d\/([a-zA-Z0-9_-]+)/.exec(u) || /^([a-zA-Z0-9_-]{20,})$/.exec(u.trim());
+export const spreadsheetId = (url: string) => {
+  const m = /\/spreadsheets\/d\/([a-zA-Z0-9_-]+)/.exec(url) || /^([a-zA-Z0-9_-]{20,})$/.exec(url.trim());
   return m && m[1];
 };
-/** シートの値を、タブ区切りの文字列にする（必要なら引用符で囲む） */
-export const tsv = (rows: unknown[][]) =>
+/** シートの値を、タブ区切りの文字列にする（タブ・改行・引用符を含む値は引用符で囲む） */
+export const toTsv = (rows: unknown[][]) =>
   rows
     .map(r =>
       r
@@ -280,172 +330,176 @@ export const tsv = (rows: unknown[][]) =>
         .join('\t'),
     )
     .join('\n');
-export function gsPre(s: SheetSrc | null | undefined) {
-  $('#gs-u').value = s ? 'https://docs.google.com/spreadsheets/d/' + s.id + '/edit' : '';
+/** スプレッドシートの欄を、前回のシート（なければ空）で準備する */
+export function prepareSheetUi(src: SheetSrc | null | undefined) {
+  $('#gs-u').value = src ? 'https://docs.google.com/spreadsheets/d/' + src.id + '/edit' : '';
   $('#gs-tl').hidden = true;
   $('#gs-go').hidden = true;
-  $('#gs-re').hidden = !s;
-  if (s) $('#gs-re').textContent = '前回のシート「' + s.title + '」から再取得';
-  ST.SRC = null;
-  gmsg('');
-  gst();
+  $('#gs-re').hidden = !src;
+  if (src) $('#gs-re').textContent = '前回のシート「' + src.title + '」から再取得';
+  ST.sheetSrc = null;
+  showSheetMessage('');
+  showLoginState();
 }
+const SHEETS_API = 'https://sheets.googleapis.com/v4/spreadsheets/';
+/** シートの値を読み込んで、貼り付け欄に入れる。name はリーディングリストの名前の候補 */
 export async function loadSheet(id: string, title: string, name: string) {
-  const g = ST.IMG;
-  const d = await gj<{ values?: unknown[][] }>(
-    'https://sheets.googleapis.com/v4/spreadsheets/' +
-      id +
-      '/values/' +
-      encodeURIComponent("'" + title.replace(/'/g, "''") + "'") +
-      '?majorDimension=ROWS&valueRenderOption=FORMATTED_VALUE',
+  const gen = ST.importGen;
+  // シート名は引用符で囲む（名前の中の引用符は2つ重ねる）
+  const range = encodeURIComponent("'" + title.replace(/'/g, "''") + "'");
+  const d = await sheetsGet<{ values?: unknown[][] }>(
+    SHEETS_API + id + '/values/' + range + '?majorDimension=ROWS&valueRenderOption=FORMATTED_VALUE',
   );
-  if (g !== ST.IMG) return;
+  if (gen !== ST.importGen) return; // 待っている間に、取り込み画面が閉じられた
   if (!d.values || !d.values.length) {
-    gmsg('そのシートにはデータがありません。');
+    showSheetMessage('そのシートにはデータがありません。');
     return;
   }
-  $('#im-t').value = tsv(d.values);
-  ST.FF = false;
-  ST.HT = false;
+  $('#im-t').value = toTsv(d.values);
+  ST.importFromFile = false;
+  ST.headerTouched = false;
   $('#im-dl').value = '\t';
-  read();
-  ST.SRC = { id, title };
-  const n = $('#im-n');
-  if (name && (!n.value || n.value === ST.AUTO)) n.value = ST.AUTO = name;
-  gmsg('');
+  readImportText();
+  ST.sheetSrc = { id, title };
+  if (name) suggestName(name);
+  showSheetMessage('');
   $('#im-s').textContent =
     d.values.length + '行を読み込みました。列の割り当てを確認して、「読み込み」を押してください。';
 }
-/** シート関係の操作を実行し、失敗したら案内を出す（古い回の失敗は出さない） */
-export const guard = async (f: () => Promise<unknown>) => {
-  const g = ST.IMG;
+/** スプレッドシートのシートの一覧を読み、選ぶ欄に並べる（URLに gid があれば、そのシートを選んでおく） */
+async function listSheets() {
+  const gen = ST.importGen;
+  const id = spreadsheetId($('#gs-u').value);
+  if (!id) {
+    showSheetMessage('スプレッドシートのURLを入力してください。');
+    return;
+  }
+  type Meta = { properties: { title: string }; sheets: { properties: { sheetId: number; title: string } }[] };
+  const d = await sheetsGet<Meta>(SHEETS_API + id + '?fields=properties.title,sheets.properties(sheetId,title)');
+  if (gen !== ST.importGen) return;
+  const gid = (/[#&?]gid=(\d+)/.exec($('#gs-u').value) || [])[1];
+  $('#gs-sel').innerHTML = d.sheets
+    .map(({ properties: p }) => {
+      const title = escapeHtml(p.title);
+      return `<option value="${title}"${String(p.sheetId) === gid ? ' selected' : ''}>${title}</option>`;
+    })
+    .join('');
+  ST.sheetId = id;
+  ST.sheetTitle = d.properties.title;
+  $('#gs-tl').hidden = false;
+  $('#gs-go').hidden = false;
+}
+/** シート関係の操作を実行し、失敗したら理由を表示する（打ち切ったログインと、閉じた画面の失敗は表示しない） */
+export const runSheetAction = async (action: () => Promise<unknown>) => {
+  const gen = ST.importGen;
   try {
-    gmsg('');
-    await f();
+    showSheetMessage('');
+    await action();
   } catch (e) {
-    if ((e as Error).message !== SUP && g === ST.IMG) gmsg((e as Error).message || String(e));
+    const message = (e as Error).message;
+    if (message !== SUPERSEDED && gen === ST.importGen) showSheetMessage(message || String(e));
   }
 };
-// 画面の操作の受け付けなど（main.js から1回だけ呼ぶ）
+
+// ---- 画面の操作の受け付け（main.js から1回だけ呼ぶ） ----
+
+/** 取り込み画面を開く */
+function openImport() {
+  $('#im').hidden = false;
+  pushLayer('im');
+}
+/** 選んだファイルを読み込む */
+function onFileChosen() {
+  const input = $('#im-f'),
+    file = input.files?.[0];
+  if (!file) return;
+  const gen = ST.importGen;
+  // 同じファイルをもう一度選べるよう、選択欄を空に戻す
+  setTimeout(() => {
+    input.value = '';
+  }, 0);
+  file.arrayBuffer().then(buf => {
+    if (gen !== ST.importGen) return; // 読み終わる前に、取り込み画面が閉じられた
+    ST.sheetSrc = null;
+    ST.importFromFile = true;
+    ST.headerTouched = false;
+    $('#im-dl').value = '';
+    $('#im-t').value = decodeText(buf);
+    suggestName(file.name.replace(/\.[^.]+$/, ''));
+    readImportText();
+  });
+}
 export function init() {
+  // 新しいリーディングリストの取り込み
+  $('#new').onclick = () => {
+    ST.importingNew = true;
+    resetImport();
+    prepareSheetUi(null);
+    $('#im-rn').hidden = true;
+    $('#im-n').value = ST.autoName = '';
+    openImport();
+  };
+  // 開いている本の取り込み設定（取り込み直し、名前の変更）
   $('#im-open').onclick = () => {
-    ST.NEWM = false;
-    resetIm();
-    gsPre(ST.CFG.src);
-    {
-      const e = ST.IDX.find(b => b.id === ST.CUR);
-      $('#im-n').value = ST.AUTO = e ? e.name : '';
-    }
+    ST.importingNew = false;
+    resetImport();
+    prepareSheetUi(ST.cfg.src);
+    const item = ST.items.find(b => b.id === ST.curBook);
+    $('#im-n').value = ST.autoName = item ? item.name : '';
     $('#im-rn').hidden = false;
     $('#pn').hidden = true;
     $('#st').setAttribute('aria-expanded', 'false');
-    $('#im').hidden = false;
-    hpush('im');
+    openImport();
   };
   $('#im-x').onclick = () => {
     $('#im').hidden = true;
-    resetIm();
-  };
-  $('#im-t').oninput = e => {
-    ST.SRC = null;
-    if (/paste|drop|cut/i.test(e.inputType || '')) {
-      $('#im-dl').value = '';
-      ST.FF = false;
-      ST.HT = false;
-    }
-    read();
-  };
-  $('#im-h').onchange = () => {
-    ST.HT = true;
-    read();
-  };
-  $('#im-dl').onchange = read;
-  $('#im-go').onclick = plan;
-  $('#im-ok').onclick = apply;
-  $('#im-m').onchange = () => {
-    $('#im-ok').hidden = true;
-    ST.PL = null;
-  };
-  $('#im-f').onchange = () => {
-    const inp = $('#im-f'),
-      f = inp.files?.[0];
-    if (!f) return;
-    const g = ST.IMG;
-    setTimeout(() => {
-      inp.value = '';
-    }, 0);
-    f.arrayBuffer().then(b => {
-      if (g !== ST.IMG) return;
-      ST.SRC = null;
-      ST.FF = true;
-      ST.HT = false;
-      $('#im-dl').value = '';
-      $('#im-t').value = decodeText(b);
-      {
-        const n = $('#im-n'),
-          nm = f.name.replace(/\.[^.]+$/, '');
-        if (!n.value || n.value === ST.AUTO) n.value = ST.AUTO = nm;
-      }
-      read();
-    });
+    resetImport();
   };
   $('#im-rn').onclick = () => {
-    const e = ST.IDX.find(b => b.id === ST.CUR),
-      nm = $('#im-n').value.trim();
-    if (e && nm) {
-      e.name = nm;
-      e.ts = Date.now();
-      saveIdx();
-      $('#bt').textContent = nm;
-      ST.AUTO = nm;
+    const item = ST.items.find(b => b.id === ST.curBook),
+      name = $('#im-n').value.trim();
+    if (item && name) {
+      item.name = name;
+      item.ts = Date.now();
+      saveItems();
+      $('#bt').textContent = name;
+      ST.autoName = name;
     }
     $('#im').hidden = true;
-    resetIm();
+    resetImport();
   };
-  $('#new').onclick = () => {
-    ST.NEWM = true;
-    resetIm();
-    gsPre(null);
-    $('#im-rn').hidden = true;
-    $('#im-n').value = ST.AUTO = '';
-    $('#im').hidden = false;
-    hpush('im');
+  $('#im-t').oninput = e => {
+    ST.sheetSrc = null;
+    // 新しく貼り付けたときは、区切りと見出しの判定をやり直す
+    if (/paste|drop|cut/i.test(e.inputType || '')) {
+      $('#im-dl').value = '';
+      ST.importFromFile = false;
+      ST.headerTouched = false;
+    }
+    readImportText();
   };
+  $('#im-f').onchange = onFileChosen;
+  $('#im-h').onchange = () => {
+    ST.headerTouched = true;
+    readImportText();
+  };
+  $('#im-dl').onchange = readImportText;
+  // 列の割り当てを変えたら、読み込み直しが必要
+  $('#im-m').onchange = () => {
+    $('#im-ok').hidden = true;
+    ST.importPlan = null;
+  };
+  $('#im-go').onclick = planImport;
+  $('#im-ok').onclick = applyImport;
   $('#gs-login').onclick = () =>
-    guard(async () => {
-      await gtoken(true);
+    runSheetAction(async () => {
+      await getToken(true);
     });
-  $('#gs-tabs').onclick = () =>
-    guard(async () => {
-      const g = ST.IMG;
-      const id = sid($('#gs-u').value);
-      if (!id) {
-        gmsg('スプレッドシートのURLを入力してください。');
-        return;
-      }
-      const d = await gj<{ properties: { title: string }; sheets: { properties: { sheetId: number; title: string } }[] }>(
-        'https://sheets.googleapis.com/v4/spreadsheets/' +
-          id +
-          '?fields=properties.title,sheets.properties(sheetId,title)',
-      );
-      if (g !== ST.IMG) return;
-      const gid = (/[#&?]gid=(\d+)/.exec($('#gs-u').value) || [])[1],
-        sel = $('#gs-sel');
-      sel.innerHTML = d.sheets
-        .map(
-          s =>
-            `<option value="${esc(s.properties.title)}"${String(s.properties.sheetId) === gid ? ' selected' : ''}>${esc(s.properties.title)}</option>`,
-        )
-        .join('');
-      ST.GSID = id;
-      ST.GSN = d.properties.title;
-      $('#gs-tl').hidden = false;
-      $('#gs-go').hidden = false;
-    });
-  $('#gs-go').onclick = () => guard(() => loadSheet(ST.GSID, $('#gs-sel').value, ST.GSN));
+  $('#gs-tabs').onclick = () => runSheetAction(listSheets);
+  $('#gs-go').onclick = () => runSheetAction(() => loadSheet(ST.sheetId, $('#gs-sel').value, ST.sheetTitle));
   $('#gs-re').onclick = () =>
-    guard(async () => {
-      const s = ST.CFG.src;
-      if (s) await loadSheet(s.id, s.title, '');
+    runSheetAction(async () => {
+      const src = ST.cfg.src;
+      if (src) await loadSheet(src.id, src.title, '');
     });
 }

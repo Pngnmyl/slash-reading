@@ -1,452 +1,521 @@
-// リーディングリスト一覧：フォルダ、並び替え、名前変更、移動、削除、本の開閉、起動時の準備
-import { hpush } from './history.js';
-import { resetIm } from './importer.js';
-import { render, toLast } from './reader.js';
-import { ST, loadBook, sampleS, save, saveFail, showSF } from './state.js';
-import { MAXP, payload, pushIdx, setSync, subscribeBook } from './sync.js';
+// リーディングリスト一覧：フォルダ、並び順、名前変更、移動、削除、本を開く・閉じる、起動時の準備
+import { pushLayer } from './history.js';
+import { resetImport } from './importer.js';
+import { render, scrollToLastRead } from './reader.js';
+import {
+  ITEMS_KEY,
+  ROOT,
+  ST,
+  bookKey,
+  loadBook,
+  loadSample,
+  saveBook,
+  markSaveFailed,
+  showSaveFailure,
+} from './state.js';
+import { MAX_PAYLOAD_CHARS, bookFileName, bookPayload, pushItems, setSyncStatus, watchBook } from './sync.js';
 import type { Entry, SavedBook, SortMode } from './types.js';
-import { $, esc } from './util.js';
-export function saveIdx() {
+import { $, escapeHtml } from './util.js';
+
+/** フォルダをたどる深さの上限（壊れたデータで、親が循環していても止まるように） */
+const MAX_DEPTH = 60;
+/** 一覧の案内を消すまでの時間（ミリ秒） */
+const TOP_NOTE_MS = 8000;
+/** 「本当に削除」の確認を取り消すまでの時間（ミリ秒） */
+const DELETE_CONFIRM_MS = 3000;
+
+// ---- 一覧の保存と、ほかのタブ・端末との合わせ込み ----
+
+/** 一覧をこの端末に保存し、同期先へ送る */
+export function saveItems() {
   try {
-    localStorage.setItem('slr-idx', JSON.stringify(ST.IDX));
-    if (ST.SI) {
-      ST.SI = false;
-      showSF();
+    localStorage.setItem(ITEMS_KEY, JSON.stringify(ST.items));
+    if (ST.itemsSaveFailed) {
+      ST.itemsSaveFailed = false;
+      showSaveFailure();
     }
   } catch (e) {
-    saveFail('i');
+    markSaveFailed('items');
   }
-  pushIdx();
+  pushItems();
 }
-// 一覧の合わせ込み：項目ごとに更新時刻（ts）の新しいほうを採用し、最後に読んだ時刻（rd）は大きいほう、片付けの印（gone）はどちらか。何か変わればtrue
-// 一覧が外（ほかのタブ・端末）から変わったあと：開いている本が削除されていれば、知らせて一覧へ戻す。
-// 名前の入力中・移動先の選択中は、入力が消えないよう描き直さない（保存・取消・移動のときに最新を描く）
-export function afterIdx() {
-  if (ST.CUR && (ent(ST.CUR) || {}).del) {
+/**
+ * ほかのタブ・端末の一覧を合わせる。項目ごとに更新時刻（ts）の新しいほうを採用し、
+ * 最後に読んだ時刻（rd）は大きいほう、片付けの印（gone）はどちらかにあれば付ける。何か変われば true
+ */
+export function mergeItems(incoming: Entry[]) {
+  const byId = new Map(ST.items.map(b => [b.id, b]));
+  let changed = false;
+  for (const b of incoming) {
+    if (!b || !b.id) continue;
+    const mine = byId.get(b.id),
+      lastRead = Math.max(mine?.rd || 0, b.rd || 0);
+    if (!mine || (b.ts || 0) > (mine.ts || 0)) {
+      byId.set(b.id, b);
+      changed = true;
+    }
+    const kept = byId.get(b.id)!;
+    if (lastRead && kept.rd !== lastRead) {
+      kept.rd = lastRead;
+      changed = true;
+    }
+    // 端末ごとに食い違ったまま、送り合い続けないように
+    if ((mine?.gone || b.gone) && !kept.gone) {
+      kept.gone = true;
+      changed = true;
+    }
+  }
+  ST.items = [...byId.values()];
+  return changed;
+}
+/**
+ * 一覧が外（ほかのタブ・端末）から変わったあと：開いている本が削除されていれば、知らせて一覧へ戻す。
+ * 名前の入力中・移動先の選択中は、入力が消えないよう描き直さない（保存・取消・移動のときに最新を描く）
+ */
+export function afterItemsChanged() {
+  if (ST.curBook && findItem(ST.curBook)?.del) {
     $('#im').hidden = true;
-    resetIm();
-    showTop();
-    topNote('開いていたリーディングリストは、ほかの画面で削除されました。');
+    resetImport();
+    showList();
+    showTopNote('開いていたリーディングリストは、ほかの画面で削除されました。');
     return;
   }
   if (!$('#top').hidden) {
-    if (!(ST.RN || ST.MV)) renderTop();
+    if (!(ST.renaming || ST.moving)) renderList();
   } else {
-    const b = ent(ST.CUR);
-    if (b) $('#bt').textContent = b.name;
+    const book = findItem(ST.curBook);
+    if (book) $('#bt').textContent = book.name;
   }
 }
-export function topNote(m: string) {
-  clearTimeout(ST.TN);
-  $('#tnote').textContent = m;
-  ST.TN = setTimeout(() => {
+export function showTopNote(message: string) {
+  clearTimeout(ST.topNoteTimer);
+  $('#tnote').textContent = message;
+  ST.topNoteTimer = setTimeout(() => {
     $('#tnote').textContent = '';
-  }, 8000);
+  }, TOP_NOTE_MS);
 }
-export function mergeIdx(books: Entry[]) {
-  const m = new Map(ST.IDX.map(b => [b.id, b]));
-  let c = false;
-  books.forEach(b => {
-    if (!b || !b.id) return;
-    const o = m.get(b.id),
-      rd = Math.max((o && o.rd) || 0, b.rd || 0);
-    if (!o || (b.ts || 0) > (o.ts || 0)) {
-      m.set(b.id, b);
-      c = true;
-    }
-    const w = m.get(b.id)!;
-    if (rd && w.rd !== rd) {
-      w.rd = rd;
-      c = true;
-    }
-    // Driveのファイルを片付けた印は、どちらかで付いていれば付ける（端末ごとに食い違ったまま送り合わないように）
-    if (((o && o.gone) || b.gone) && !w.gone) {
-      w.gone = true;
-      c = true;
-    }
-  });
-  ST.IDX = [...m.values()];
-  return c;
-}
-export const ent = (id: string | null | undefined) => ST.IDX.find(b => b.id === id);
-export const par = (b: Entry) => b.p || 'root';
-export const kids = (pid: string) => ST.IDX.filter(b => !b.del && b.id !== 'root' && par(b) === pid);
-export const rdOf = (b: Entry, d = 0): number =>
-  b.k === 'f'
-    ? d > 40
+
+// ---- 一覧の項目とフォルダのたどり方 ----
+
+export const findItem = (id: string | null | undefined) => ST.items.find(b => b.id === id);
+export const parentOf = (b: Entry) => b.p || ROOT;
+/** フォルダの中の項目（削除済みを除く） */
+export const childrenOf = (folder: string) => ST.items.filter(b => !b.del && b.id !== ROOT && parentOf(b) === folder);
+/** 最後に読んだ時刻。フォルダは、中でいちばん最近に読んだもの */
+export const lastReadOf = (b: Entry, depth = 0): number =>
+  b.k !== 'f'
+    ? b.rd || b.cd || 0
+    : depth > 40
       ? b.cd || 0
-      : Math.max(b.cd || 0, ...kids(b.id).map(x => rdOf(x, d + 1)))
-    : b.rd || b.cd || 0;
-// 親が存在しない、削除済み、または循環しているものを、ルートへ戻す（2台で別々に移動したときの対策）
-export function fixIdx() {
-  const t = Date.now();
-  ST.IDX.forEach(b => {
-    if (b.id === 'root' || b.del) return;
+      : Math.max(b.cd || 0, ...childrenOf(b.id).map(x => lastReadOf(x, depth + 1)));
+/** 親が存在しない、削除済み、または循環しているものを、ルートへ戻す（2台で別々に移動したときの対策） */
+export function repairParents() {
+  const now = Date.now();
+  for (const b of ST.items) {
+    if (b.id === ROOT || b.del) continue;
     let e: Entry | null | undefined = b,
-      n = 0;
-    while (e && par(e) !== 'root' && n < 60) {
-      e = ent(par(e));
-      n++;
-      if (e && e.del) e = null;
+      depth = 0;
+    while (e && parentOf(e) !== ROOT && depth < MAX_DEPTH) {
+      e = findItem(parentOf(e));
+      depth++;
+      if (e?.del) e = null;
     }
-    if (!e || n >= 60) {
-      b.p = 'root';
-      b.ts = t;
+    if (!e || depth >= MAX_DEPTH) {
+      b.p = ROOT;
+      b.ts = now;
     }
-  });
-}
-export function sortKids(pid: string) {
-  const so = (ent(pid) || {}).so || 'read',
-    f =
-      {
-        read: (x: Entry, y: Entry) => rdOf(y) - rdOf(x),
-        date: (x: Entry, y: Entry) => (y.cd || 0) - (x.cd || 0),
-        name: (x: Entry, y: Entry) => x.name.localeCompare(y.name, 'ja'),
-        manual: (x: Entry, y: Entry) => (x.ord ?? x.cd ?? 0) - (y.ord ?? y.cd ?? 0),
-      }[so] || (() => 0);
-  return kids(pid).sort(f);
-}
-export const path = (id: string) => {
-  const a: string[] = [];
-  let e = ent(id),
-    n = 0;
-  while (e && e.id !== 'root' && n++ < 60) {
-    a.unshift(e.name);
-    e = ent(par(e));
   }
-  return a.join(' / ');
+}
+const COMPARE: Record<SortMode, (x: Entry, y: Entry) => number> = {
+  read: (x, y) => lastReadOf(y) - lastReadOf(x),
+  date: (x, y) => (y.cd || 0) - (x.cd || 0),
+  name: (x, y) => x.name.localeCompare(y.name, 'ja'),
+  manual: (x, y) => (x.ord ?? x.cd ?? 0) - (y.ord ?? y.cd ?? 0),
 };
-export function descIds(id: string, seen = new Set<string>()): string[] {
+/** フォルダの並び順（設定がなければ、最後に読んだ順） */
+const sortModeOf = (folder: string): SortMode => findItem(folder)?.so || 'read';
+export function sortedChildren(folder: string) {
+  return childrenOf(folder).sort(COMPARE[sortModeOf(folder)] || (() => 0));
+}
+/** フォルダの道のり（例：「第1部 / 第2章」） */
+export const pathOf = (id: string) => {
+  const names: string[] = [];
+  let e = findItem(id),
+    depth = 0;
+  while (e && e.id !== ROOT && depth++ < MAX_DEPTH) {
+    names.unshift(e.name);
+    e = findItem(parentOf(e));
+  }
+  return names.join(' / ');
+};
+/** その項目と、中にあるすべての項目のID */
+export function descendantIds(id: string, seen = new Set<string>()): string[] {
   if (seen.has(id)) return [];
   seen.add(id);
-  const r = [id];
-  ST.IDX.filter(b => !b.del && b.id !== 'root' && par(b) === id).forEach(b => r.push(...descIds(b.id, seen)));
-  return r;
+  return [id, ...childrenOf(id).flatMap(b => descendantIds(b.id, seen))];
 }
-export function renderTop() {
-  if (ST.CURF !== 'root') {
-    const c = ent(ST.CURF);
-    if (!c || c.del) ST.CURF = 'root';
-  }
-  const so = (ent(ST.CURF) || {}).so || 'read';
-  $('#crumb').hidden = ST.CURF === 'root';
-  $('#cp').textContent = path(ST.CURF);
-  $('#so').value = so;
-  if (so !== 'manual') ST.SORTM = false;
-  $('#srt').hidden = so !== 'manual';
-  $('#srt').textContent = ST.SORTM ? '完了' : '手動で並び替え';
-  const bs = sortKids(ST.CURF);
-  $('#tl').innerHTML = bs.length
-    ? bs
+
+// ---- 一覧の描画 ----
+
+/** 手動で並び替え中の行 */
+function sortingRowHtml(b: Entry, label: string) {
+  const id = escapeHtml(b.id);
+  return (
+    `<div class="bk2"><div class="bo"><b>${label}</b></div>` +
+    `<button class="bd2" data-up="${id}" aria-label="上へ">▲</button>` +
+    `<button class="bd2" data-dn="${id}" aria-label="下へ">▼</button></div>`
+  );
+}
+/** 名前の変更中の行 */
+function renamingRowHtml(b: Entry) {
+  return (
+    `<div class="bk2"><input class="rn" id="rn" value="${escapeHtml(b.name)}">` +
+    `<button class="bd2" data-sv="${escapeHtml(b.id)}">保存</button><button class="bd2" data-cc="1">取消</button></div>`
+  );
+}
+/** 移動先の選択中の行（自分自身と、フォルダならその中のフォルダは選べない） */
+function movingRowHtml(b: Entry) {
+  const excluded = b.k === 'f' ? descendantIds(b.id) : [b.id];
+  const targets = [
+    [ROOT, 'ルート'],
+    ...ST.items
+      .filter(x => !x.del && x.k === 'f' && x.id !== ROOT && !excluded.includes(x.id))
+      .map(x => [x.id, pathOf(x.id)]),
+  ];
+  const options = targets
+    .map(
+      ([v, t]) => `<option value="${escapeHtml(v)}"${v === parentOf(b) ? ' selected' : ''}>${escapeHtml(t)}</option>`,
+    )
+    .join('');
+  return (
+    `<div class="bk2"><select class="rn" id="mvs">${options}</select>` +
+    `<button class="bd2" data-mo="${escapeHtml(b.id)}">移動</button><button class="bd2" data-cc="1">取消</button></div>`
+  );
+}
+/** ふつうの行（開く・名前変更・移動・削除） */
+function rowHtml(b: Entry, label: string) {
+  const id = escapeHtml(b.id),
+    folder = b.k === 'f',
+    size = folder ? childrenOf(b.id).length + '件' : (b.n || 0) + '文';
+  return (
+    `<div class="bk2"><button class="bo" data-${folder ? 'f' : 'o'}="${id}"><b>${label}</b><span>${size}</span></button>` +
+    `<button class="bd2" data-r="${id}">名前変更</button><button class="bd2" data-mv="${id}">移動</button>` +
+    `<button class="bd2" data-x="${id}"${folder ? ' data-fd="1"' : ''}>削除</button></div>`
+  );
+}
+/** いま開いているフォルダの一覧を描く */
+export function renderList() {
+  if (ST.curFolder !== ROOT && (!findItem(ST.curFolder) || findItem(ST.curFolder)!.del)) ST.curFolder = ROOT;
+  const mode = sortModeOf(ST.curFolder);
+  $('#crumb').hidden = ST.curFolder === ROOT;
+  $('#cp').textContent = pathOf(ST.curFolder);
+  $('#so').value = mode;
+  if (mode !== 'manual') ST.sorting = false;
+  $('#srt').hidden = mode !== 'manual';
+  $('#srt').textContent = ST.sorting ? '完了' : '手動で並び替え';
+  const items = sortedChildren(ST.curFolder);
+  $('#tl').innerHTML = items.length
+    ? items
         .map(b => {
-          const fd = b.k === 'f',
-            nm = esc(b.name),
-            bid = esc(b.id),
-            pre = fd ? '▸ ' : '';
-          if (ST.SORTM)
-            return `<div class="bk2"><div class="bo"><b>${pre}${nm}</b></div><button class="bd2" data-up="${bid}" aria-label="上へ">▲</button><button class="bd2" data-dn="${bid}" aria-label="下へ">▼</button></div>`;
-          if (ST.RN === b.id)
-            return `<div class="bk2"><input class="rn" id="rn" value="${esc(b.name)}"><button class="bd2" data-sv="${bid}">保存</button><button class="bd2" data-cc="1">取消</button></div>`;
-          if (ST.MV === b.id) {
-            const ex = fd ? descIds(b.id) : [b.id],
-              ops = [
-                ['root', 'ルート'],
-                ...ST.IDX.filter(x => !x.del && x.k === 'f' && x.id !== 'root' && !ex.includes(x.id)).map(
-                  x => [x.id, path(x.id)],
-                ),
-              ];
-            return `<div class="bk2"><select class="rn" id="mvs">${ops.map(([v, t]) => `<option value="${esc(v)}"${v === par(b) ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select><button class="bd2" data-mo="${bid}">移動</button><button class="bd2" data-cc="1">取消</button></div>`;
-          }
-          return `<div class="bk2"><button class="bo" data-${fd ? 'f' : 'o'}="${bid}"><b>${pre}${nm}</b><span>${fd ? kids(b.id).length + '件' : (b.n || 0) + '文'}</span></button><button class="bd2" data-r="${bid}">名前変更</button><button class="bd2" data-mv="${bid}">移動</button><button class="bd2" data-x="${bid}"${fd ? ' data-fd="1"' : ''}>削除</button></div>`;
+          const label = (b.k === 'f' ? '▸ ' : '') + escapeHtml(b.name);
+          if (ST.sorting) return sortingRowHtml(b, label);
+          if (ST.renaming === b.id) return renamingRowHtml(b);
+          if (ST.moving === b.id) return movingRowHtml(b);
+          return rowHtml(b, label);
         })
         .join('')
     : '<p class="hint">ここにはまだ何もありません。「新しいフォルダ」や「新しいリーディングリストを取り込む」で追加してください。</p>';
-  if (ST.RN) {
-    const i = $('#rn');
-    i && i.focus();
-  }
+  if (ST.renaming) $('#rn')?.focus();
 }
-export function mv(id: string, d: number) {
-  const bs = sortKids(ST.CURF),
-    t = Date.now();
-  bs.forEach((b, k) => {
+/** 手動の並び順で、項目を1つ上（step = -1）または下（step = 1）へ動かす */
+export function moveInOrder(id: string, step: number) {
+  const items = sortedChildren(ST.curFolder),
+    now = Date.now();
+  // いまの並びどおりに、順番の番号を振り直す
+  items.forEach((b, k) => {
     if (b.ord !== k) {
       b.ord = k;
-      b.ts = t;
+      b.ts = now;
     }
   });
-  const i = bs.findIndex(b => b.id === id),
-    j = i + d;
-  if (i < 0 || j < 0 || j >= bs.length) return;
-  const a = bs[i],
-    c = bs[j];
-  a.ord = j;
-  c.ord = i;
-  a.ts = c.ts = t;
-  saveIdx();
-  renderTop();
+  const i = items.findIndex(b => b.id === id),
+    j = i + step;
+  if (i < 0 || j < 0 || j >= items.length) return;
+  items[i].ord = j;
+  items[j].ord = i;
+  items[i].ts = items[j].ts = now;
+  saveItems();
+  renderList();
 }
+
+// ---- 本を開く・閉じる、削除 ----
+
 export function openBook(id: string) {
-  ST.RN = null;
-  ST.MV = null;
-  if (ST.CUR) save();
-  if (ST.UNSUB) {
-    ST.UNSUB();
-    ST.UNSUB = null;
-  }
-  ST.CUR = id;
+  ST.renaming = null;
+  ST.moving = null;
+  if (ST.curBook) saveBook();
+  ST.unwatchBook?.();
+  ST.unwatchBook = null;
+  ST.curBook = id;
   loadBook(id);
-  ST.U = [];
-  ST.R = [];
-  ST.LAST = '';
-  ST.READY = false;
-  ST.REF = null;
-  if (ST.COL) subscribeBook();
-  else setSync('この端末のみ');
-  const e = ST.IDX.find(b => b.id === id);
-  if (e) {
-    e.rd = Date.now();
-    saveIdx();
+  ST.undoStack = [];
+  ST.redoStack = [];
+  ST.bookSent = '';
+  ST.bookReady = false;
+  ST.bookDoc = null;
+  if (ST.drive) watchBook();
+  else setSyncStatus('この端末のみ');
+  const item = findItem(id);
+  if (item) {
+    item.rd = Date.now();
+    saveItems();
   }
-  $('#bt').textContent = e ? e.name : '';
+  $('#bt').textContent = item ? item.name : '';
   $('#top').hidden = true;
   $('#app').hidden = false;
   $('#bar').hidden = false;
   render();
   scrollTo(0, 0);
-  setTimeout(toLast, 100);
-  hpush('book');
+  setTimeout(scrollToLastRead, 100);
+  pushLayer('book');
 }
-export function showTop() {
-  if (ST.CUR) {
-    const e0 = ent(ST.CUR);
-    clearTimeout(ST.pend);
-    if (e0 && e0.del) {
-      try {
-        localStorage.removeItem('slr-b-' + ST.CUR);
-      } catch (x) {}
-      if (ST.COL)
-        ST.COL.doc(ST.CUR === 'main' ? 'library' : 'b-' + ST.CUR)
-          .delete()
-          .then(() => {
-            e0.gone = true;
-          })
-          .catch(() => {});
-    } else {
-      if (e0) {
-        e0.rd = Date.now();
-        saveIdx();
-      }
-      save();
-      const r = ST.REF;
-      // 中身のない本（まだ届いていない本）は送らない
-      if (r && ST.READY && ST.S.length) {
-        const p = JSON.stringify(payload());
-        if (p !== ST.LAST && p.length <= MAXP) {
-          ST.LAST = p;
-          r.set(JSON.parse(p)).catch(() => {});
-        }
-      }
+/** 本のデータを、この端末と同期先から消す（同期先のファイルを消せたら、片付けの印を付ける） */
+function removeBookData(item: Entry) {
+  try {
+    localStorage.removeItem(bookKey(item.id));
+  } catch (e) {}
+  ST.drive
+    ?.doc(bookFileName(item.id))
+    .delete()
+    .then(() => {
+      item.gone = true;
+    })
+    .catch(() => {});
+}
+/** 開いている本を閉じる：保存して、待たずに同期先へ送る（ほかの画面で削除されていたら、データを片付ける） */
+function closeBook() {
+  const item = findItem(ST.curBook);
+  clearTimeout(ST.pushTimer);
+  if (item?.del) {
+    removeBookData(item);
+    return;
+  }
+  if (item) {
+    item.rd = Date.now();
+    saveItems();
+  }
+  saveBook();
+  const doc = ST.bookDoc;
+  // 中身のない本（まだ届いていない本）は送らない
+  if (doc && ST.bookReady && ST.sentences.length) {
+    const payload = JSON.stringify(bookPayload());
+    if (payload !== ST.bookSent && payload.length <= MAX_PAYLOAD_CHARS) {
+      ST.bookSent = payload;
+      doc.set(JSON.parse(payload)).catch(() => {});
     }
   }
-  if (ST.UNSUB) {
-    ST.UNSUB();
-    ST.UNSUB = null;
-  }
-  ST.CUR = null;
-  ST.REF = null;
-  ST.READY = false;
-  ST.S = [];
-  ST.U = [];
-  ST.R = [];
+}
+/** 一覧の画面に戻る（本を開いていれば閉じる） */
+export function showList() {
+  if (ST.curBook) closeBook();
+  ST.unwatchBook?.();
+  ST.unwatchBook = null;
+  ST.curBook = null;
+  ST.bookDoc = null;
+  ST.bookReady = false;
+  ST.sentences = [];
+  ST.undoStack = [];
+  ST.redoStack = [];
   $('#app').hidden = true;
   $('#bar').hidden = true;
   $('#pn').hidden = true;
   $('#top').hidden = false;
-  renderTop();
+  renderList();
   scrollTo(0, 0);
 }
-export function delBook(id: string) {
-  const ids = descIds(id),
-    t = Date.now();
-  ids.forEach(i => {
-    const e = ent(i);
-    if (!e) return;
-    e.del = true;
-    e.ts = t;
-    if (e.k !== 'f') {
-      try {
-        localStorage.removeItem('slr-b-' + i);
-      } catch (x) {}
-      if (ST.COL)
-        ST.COL.doc(i === 'main' ? 'library' : 'b-' + i)
-          .delete()
-          .then(() => {
-            e.gone = true;
-          })
-          .catch(() => {});
-    }
-  });
-  saveIdx();
-  renderTop();
+/** 項目を削除する（フォルダなら中身ごと）。ほかの端末に削除を伝えるため、一覧には削除の印を付けて残す */
+export function deleteItem(id: string) {
+  const now = Date.now();
+  for (const i of descendantIds(id)) {
+    const item = findItem(i);
+    if (!item) continue;
+    item.del = true;
+    item.ts = now;
+    if (item.k !== 'f') removeBookData(item);
+  }
+  saveItems();
+  renderList();
 }
+
+// ---- 起動 ----
+
+/** 保存された一覧を読み込んで、一覧の画面を出す（初めてならサンプルを用意する） */
 export function boot() {
-  let ix: Entry[] = [];
+  let items: Entry[] = [];
   try {
-    ix = JSON.parse(localStorage.getItem('slr-idx') ?? 'null') || [];
+    items = JSON.parse(localStorage.getItem(ITEMS_KEY) ?? 'null') || [];
   } catch (e) {}
-  if (!ix.length) {
+  if (!items.length) {
+    const now = Date.now();
+    // 一覧がなかった古い版（本が1冊だけ）のデータがあれば、引き継ぐ
     let old: SavedBook | null = null;
     try {
       old = JSON.parse(localStorage.getItem('slr1') ?? 'null');
     } catch (e) {}
-    const t = Date.now();
-    if (old && old.S && old.S.length) {
+    if (old?.S?.length) {
       try {
-        localStorage.setItem('slr-b-main', JSON.stringify(old));
+        localStorage.setItem(bookKey('main'), JSON.stringify(old));
       } catch (e) {}
-      ix = [{ id: 'main', name: '取り込んだリーディングリスト', n: old.S.length, ts: t }];
+      items = [{ id: 'main', name: '取り込んだリーディングリスト', n: old.S.length, ts: now }];
     } else {
-      sampleS();
-      ST.CUR = 'sample';
-      save();
-      ST.CUR = null;
-      ix = [{ id: 'sample', name: 'サンプル（英文3文）', n: ST.S.length, ts: t }];
-      ST.S = [];
+      loadSample();
+      ST.curBook = 'sample';
+      saveBook();
+      ST.curBook = null;
+      items = [{ id: 'sample', name: 'サンプル（英文3文）', n: ST.sentences.length, ts: now }];
+      ST.sentences = [];
     }
   }
-  ST.IDX = ix;
-  ST.IDX.forEach(b => {
-    if (b.cd == null) b.cd = b.ts || 0;
-  });
-  fixIdx();
-  saveIdx();
-  showTop();
+  ST.items = items;
+  for (const b of ST.items) if (b.cd == null) b.cd = b.ts || 0;
+  repairParents();
+  saveItems();
+  showList();
 }
-// 画面の操作の受け付けなど（main.js から1回だけ呼ぶ）
+
+// ---- 画面の操作の受け付け（main.js から1回だけ呼ぶ） ----
+
+/** 削除ボタン：1回目は確認の表示に変え、しばらく押されなければ元に戻す。確認中にもう1回押すと削除する */
+function onDeleteButton(button: HTMLElement) {
+  if (button.dataset.sure) {
+    deleteItem(button.dataset.x!);
+    return;
+  }
+  button.dataset.sure = '1';
+  button.textContent = button.dataset.fd ? '中身ごと削除？' : '本当に削除';
+  setTimeout(() => {
+    if (!button.isConnected) return;
+    delete button.dataset.sure;
+    button.textContent = '削除';
+  }, DELETE_CONFIRM_MS);
+}
+/** 一覧の行のボタン（data-○○ の印で、どのボタンかを見分ける） */
+const ROW_ACTIONS: [string, (id: string, button: HTMLElement) => void][] = [
+  ['data-o', id => openBook(id)],
+  [
+    'data-f',
+    id => {
+      ST.curFolder = id;
+      ST.sorting = false;
+      renderList();
+      pushLayer('f');
+    },
+  ],
+  [
+    'data-r',
+    id => {
+      ST.renaming = id;
+      ST.moving = null;
+      renderList();
+    },
+  ],
+  [
+    'data-mv',
+    id => {
+      ST.moving = id;
+      ST.renaming = null;
+      renderList();
+    },
+  ],
+  [
+    'data-mo',
+    id => {
+      const item = findItem(id);
+      if (item) {
+        item.p = $('#mvs')!.value;
+        item.ts = Date.now();
+        repairParents();
+        saveItems();
+      }
+      ST.moving = null;
+      renderList();
+    },
+  ],
+  [
+    'data-cc',
+    () => {
+      ST.renaming = null;
+      ST.moving = null;
+      renderList();
+    },
+  ],
+  [
+    'data-sv',
+    id => {
+      const item = findItem(id),
+        name = $('#rn')!.value.trim();
+      if (item && name) {
+        item.name = name;
+        item.ts = Date.now();
+        saveItems();
+      }
+      ST.renaming = null;
+      renderList();
+    },
+  ],
+  ['data-up', id => moveInOrder(id, -1)],
+  ['data-dn', id => moveInOrder(id, 1)],
+  ['data-x', (_, button) => onDeleteButton(button)],
+];
 export function init() {
   $('#tl').onclick = e => {
-    const g = (a: string) => (e.target as Element).closest<HTMLElement>('[' + a + ']');
-    let t: HTMLElement | null;
-    if ((t = g('data-o'))) {
-      openBook(t.dataset.o!);
-      return;
+    for (const [attr, action] of ROW_ACTIONS) {
+      const button = (e.target as Element).closest<HTMLElement>('[' + attr + ']');
+      if (button) return action(button.getAttribute(attr)!, button);
     }
-    if ((t = g('data-f'))) {
-      ST.CURF = t.dataset.f!;
-      ST.SORTM = false;
-      renderTop();
-      hpush('f');
-      return;
-    }
-    if ((t = g('data-r'))) {
-      ST.RN = t.dataset.r!;
-      ST.MV = null;
-      renderTop();
-      return;
-    }
-    if ((t = g('data-mv'))) {
-      ST.MV = t.dataset.mv!;
-      ST.RN = null;
-      renderTop();
-      return;
-    }
-    if ((t = g('data-mo'))) {
-      const b = ent(t.dataset.mo);
-      if (b) {
-        b.p = $('#mvs')!.value;
-        b.ts = Date.now();
-        fixIdx();
-        saveIdx();
-      }
-      ST.MV = null;
-      renderTop();
-      return;
-    }
-    if (g('data-cc')) {
-      ST.RN = null;
-      ST.MV = null;
-      renderTop();
-      return;
-    }
-    if ((t = g('data-sv'))) {
-      const sv = t.dataset.sv,
-        b = ST.IDX.find(b => b.id === sv),
-        v = $('#rn')!.value.trim();
-      if (b && v) {
-        b.name = v;
-        b.ts = Date.now();
-        saveIdx();
-      }
-      ST.RN = null;
-      renderTop();
-      return;
-    }
-    if ((t = g('data-up'))) {
-      mv(t.dataset.up!, -1);
-      return;
-    }
-    if ((t = g('data-dn'))) {
-      mv(t.dataset.dn!, 1);
-      return;
-    }
-    const x = g('data-x');
-    if (!x) return;
-    if (!x.dataset.sure) {
-      x.dataset.sure = '1';
-      x.textContent = x.dataset.fd ? '中身ごと削除？' : '本当に削除';
-      setTimeout(() => {
-        if (x.isConnected) {
-          delete x.dataset.sure;
-          x.textContent = '削除';
-        }
-      }, 3000);
-      return;
-    }
-    delBook(x.dataset.x!);
   };
+  // 名前の入力欄：Enter で保存、Escape で取消
   $('#tl').onkeydown = e => {
     if ((e.target as HTMLElement).id !== 'rn') return;
-    if (e.key === 'Enter') {
-      const s = $('#tl [data-sv]');
-      s && s.click();
-    } else if (e.key === 'Escape') {
-      ST.RN = null;
-      renderTop();
+    if (e.key === 'Enter') $('#tl [data-sv]')?.click();
+    else if (e.key === 'Escape') {
+      ST.renaming = null;
+      renderList();
     }
   };
   $('#srt').onclick = () => {
-    ST.SORTM = !ST.SORTM;
-    ST.RN = null;
-    renderTop();
+    ST.sorting = !ST.sorting;
+    ST.renaming = null;
+    renderList();
   };
-  $('#bl').onclick = showTop;
-  $('#so').onchange = e => {
-    let f = ent(ST.CURF);
-    if (!f) {
-      f = { id: 'root', k: 'f', name: 'ルート' };
-      ST.IDX.push(f);
+  $('#so').onchange = () => {
+    // ルートの並び順は、一覧の中の特別な項目（id: 'root'）に記録する
+    let folder = findItem(ST.curFolder);
+    if (!folder) {
+      folder = { id: ROOT, k: 'f', name: 'ルート' };
+      ST.items.push(folder);
     }
-    f.so = (e.target as HTMLSelectElement).value as SortMode;
-    f.ts = Date.now();
-    ST.SORTM = false;
-    saveIdx();
-    renderTop();
+    folder.so = $('#so').value as SortMode;
+    folder.ts = Date.now();
+    ST.sorting = false;
+    saveItems();
+    renderList();
   };
   $('#nf').onclick = () => {
     const id = 'f' + Date.now().toString(36),
-      t = Date.now();
-    ST.IDX.push({ id, name: '新しいフォルダ', k: 'f', p: ST.CURF, cd: t, ts: t, so: 'read' });
-    saveIdx();
-    ST.RN = id;
-    ST.MV = null;
-    renderTop();
+      now = Date.now();
+    ST.items.push({ id, name: '新しいフォルダ', k: 'f', p: ST.curFolder, cd: now, ts: now, so: 'read' });
+    saveItems();
+    ST.renaming = id;
+    ST.moving = null;
+    renderList();
   };
   $('#upb').onclick = () => {
-    const c = ent(ST.CURF);
-    ST.CURF = c ? par(c) : 'root';
-    ST.SORTM = false;
-    renderTop();
+    const folder = findItem(ST.curFolder);
+    ST.curFolder = folder ? parentOf(folder) : ROOT;
+    ST.sorting = false;
+    renderList();
   };
-  $('#back').onclick = showTop;
+  $('#bl').onclick = showList;
+  $('#back').onclick = showList;
 }

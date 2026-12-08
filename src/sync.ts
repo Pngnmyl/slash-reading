@@ -1,529 +1,620 @@
-// 同期：Googleドライブ（アプリ専用領域）との読み書き、端末間・タブ間の合わせ込み
-import { SUP, gtoken } from './google.js';
-import { afterIdx, fixIdx, mergeIdx, saveIdx } from './library.js';
-import { applyO, fit, markLast, rdr, render, renderS, toLast } from './reader.js';
-import { ST, T, mk, save, vb } from './state.js';
-import type { Entry, IndexDoc, Payload, SavedBook, Snapshot } from './types.js';
-export const MAXP = 2000000;
-// 押している間は描き直さない（最長約6秒）
-export const setSync = (t: string) =>
+// 同期：Googleドライブ（アプリ専用領域）との読み書きと、端末間・タブ間の合わせ込み
+//
+// ・Driveには、一覧（index.json）と、本ごとのファイル（b-ID.json）を置く
+// ・各端末は約20秒ごと（と、画面を開き直したとき）にDriveを確認し、変わっていれば合わせる
+// ・本は、取り込みの新しいほうを丸ごと採用する。取り込みが同じなら、文ごとに新しい変更（時刻 u・v）を採用する
+// ・一覧は、項目ごとに新しい変更（時刻 ts）を採用する（library.ts の mergeItems）
+import { NEED_LOGIN, SUPERSEDED, getToken, hasToken } from './google.js';
+import { afterItemsChanged, repairParents, mergeItems, saveItems } from './library.js';
+import {
+  SETTINGS_KEY,
+  applySettings,
+  fitGuides,
+  updateLastReadMark,
+  renderWhenIdle,
+  render,
+  renderSentences,
+  scrollToLastRead,
+} from './reader.js';
+import { ITEMS_KEY, ST, SAMPLE_EN, SYNC_KEY, bookKey, makeSentence, saveBook, validBlocks } from './state.js';
+import type {
+  Entry,
+  IndexDoc,
+  Payload,
+  PayloadSentence,
+  SavedBook,
+  SavedSentence,
+  SentenceSource,
+  Snapshot,
+} from './types.js';
+
+/** 本のデータの上限（文字数）。端末の保存容量に合わせた値 */
+export const MAX_PAYLOAD_CHARS = 2000000;
+/** 変更してから送るまでの待ち時間（ミリ秒）。続けて操作したときに、まとめて1回で送る */
+const PUSH_DELAY_MS = 800;
+/** Driveを確認する間隔（ミリ秒） */
+const POLL_MS = 20000;
+/** 本を開いてから、この時間（ミリ秒）たっても読み込めなければ知らせる */
+const CONNECT_WARN_MS = 10000;
+/** ログイン窓が閉じられたあと、自動ではログイン窓を開かない時間（ミリ秒） */
+const NO_AUTO_LOGIN_MS = 300000;
+/** Driveの一覧のファイル名（.json は付けない） */
+const ITEMS_FILE = 'index';
+/** 本のDriveのファイル名（.json は付けない）。一覧がなかった古い版の本（main）は library */
+export const bookFileName = (id: string) => (id === 'main' ? 'library' : 'b-' + id);
+
+// ---- 表示 ----
+
+export const setSyncStatus = (text: string) =>
   document.querySelectorAll('.sy').forEach(e => {
-    e.textContent = '同期：' + t;
+    e.textContent = '同期：' + text;
   });
-export const syb = (t: string) =>
+export const setSyncButtons = (text: string) =>
   document.querySelectorAll('.sybtn').forEach(e => {
-    e.textContent = t;
+    e.textContent = text;
   });
-export const isSample = () => ST.S.length === T.length && ST.S.every((x, i) => x.t === T[i]);
-export function payload(): Payload {
-  if (!ST.LU && !isSample()) {
-    ST.LU = Date.now();
-    save();
+export const showSyncError = (e: unknown) =>
+  setSyncStatus(
+    e && (e as Error).message === NEED_LOGIN
+      ? Date.now() < ST.noAutoLoginUntil
+        ? '再ログインが必要です（設定または一覧画面の同期ボタンを押してください）'
+        : '再ログインが必要です（画面を1回タップしてください）'
+      : '同期エラー（通信を確認してください）',
+  );
+
+// ---- 本を送る ----
+
+/** 開いている本が、手を付けていないサンプルのままか */
+export const isSample = () =>
+  ST.sentences.length === SAMPLE_EN.length && ST.sentences.every((x, i) => x.text === SAMPLE_EN[i]);
+/** Driveに送る本の内容 */
+export function bookPayload(): Payload {
+  // 取り込み時刻のない本（サンプル以外）は、いまを取り込み時刻にする（ほかの端末との比べ方をそろえるため）
+  if (!ST.importedAt && !isSample()) {
+    ST.importedAt = Date.now();
+    saveBook();
   }
   return {
-    lu: ST.LU,
-    cfg: ST.CFG,
-    lib: ST.S.map(x => ({ t: x.t, id: x.id, x: x.x, b: x.b, u: x.u, o: x.open, v: x.v })),
-    ls: ST.LS,
-    lt: ST.LT,
+    lu: ST.importedAt,
+    cfg: ST.cfg,
+    lib: ST.sentences.map(
+      (x): PayloadSentence => ({
+        t: x.text,
+        id: x.id,
+        x: x.columns,
+        b: x.blocks,
+        u: x.blocksAt,
+        o: x.open,
+        v: x.openAt,
+      }),
+    ),
+    ls: ST.lastSentence,
+    lt: ST.lastSentenceAt,
   };
 }
-export function push() {
-  clearTimeout(ST.pend);
-  ST.pend = null;
-  if (!ST.REF || !ST.READY) return;
-  ST.pend = setTimeout(doPush, 800);
+/** 少し待ってから本を送る（待つ間にまた変われば、待ち直す） */
+export function schedulePush() {
+  clearTimeout(ST.pushTimer);
+  ST.pushTimer = null;
+  if (!ST.bookDoc || !ST.bookReady) return;
+  ST.pushTimer = setTimeout(pushBook, PUSH_DELAY_MS);
 }
-export async function doPush() {
-  ST.pend = null;
+/** 本を送る（前に送った内容と同じなら送らない） */
+export async function pushBook() {
+  ST.pushTimer = null;
   // 文が1つもない＝この端末にまだ中身がない本。空の本を送って、ほかの端末の中身を消さない
-  if (!ST.REF || !ST.READY || !ST.S.length) return;
-  const p = JSON.stringify(payload());
-  if (p === ST.LAST) return;
-  if (p.length > MAXP) {
-    setSync('データが大きすぎて同期できません');
+  if (!ST.bookDoc || !ST.bookReady || !ST.sentences.length) return;
+  const payload = JSON.stringify(bookPayload());
+  if (payload === ST.bookSent) return;
+  if (payload.length > MAX_PAYLOAD_CHARS) {
+    setSyncStatus('データが大きすぎて同期できません');
     return;
   }
-  ST.LAST = p;
+  ST.bookSent = payload;
   try {
-    await ST.REF.set(JSON.parse(p));
-    setSync('同期済み');
+    await ST.bookDoc.set(JSON.parse(payload));
+    setSyncStatus('同期済み');
   } catch (e) {
-    ST.LAST = '';
-    syncErr(e);
+    ST.bookSent = '';
+    showSyncError(e);
   }
 }
-// アプリが裏に回る・閉じるときは、0.8秒待たずに送る（スマホは裏に回るとすぐ処理が止まるため）
-export function flush() {
-  if (ST.pend) {
-    clearTimeout(ST.pend);
-    doPush();
-  }
+/** 送る待ちがあれば、すぐに送る（アプリが裏に回る・閉じるとき。スマホは裏に回るとすぐ処理が止まるため） */
+export function flushPush() {
+  if (!ST.pushTimer) return;
+  clearTimeout(ST.pushTimer);
+  pushBook();
 }
-// 中身の形は送る側で決まっているが、古い版や壊れたデータもあり得るため、値ごとに確かめて使う
-export function remote(snap: Snapshot<Payload>) {
+
+// ---- ほかの端末・タブの本を合わせる ----
+
+/** 押している・ドラッグ中のブロックを手放す（その文が外から変わるとき）。sentence を省けば、どの文でも */
+function dropPress(sentence?: number) {
+  if (!ST.press || (sentence !== undefined && ST.press.sentence !== sentence)) return;
+  clearTimeout(ST.press.timer);
+  ST.press = null;
+}
+/** 保存データ・同期データの1文から、文を作る（ブロックは確かめてから使う） */
+function sentenceFrom(r: SentenceSource & { b: unknown }, open: unknown) {
+  const s = makeSentence(r);
+  s.blocks = validBlocks(r.b, s.words.length);
+  s.blocksAt = r.u || 0;
+  s.open = !!open;
+  s.openAt = r.v || 0;
+  return s;
+}
+/** ほかの端末の本を丸ごと採用する */
+function adoptRemoteBook(d: Payload, payload: string) {
+  dropPress();
+  ST.sentences = d.lib.map(r => sentenceFrom(r, r.o));
+  ST.cfg = d.cfg;
+  ST.importedAt = d.lu || 0;
+  ST.undoStack = [];
+  ST.redoStack = [];
+  ST.bookSent = payload;
+  setSyncStatus('同期済み');
+  render();
+}
+/**
+ * 取り込みが同じ本を、文ごとに合わせる（新しいほうを採用）。
+ * この端末のほうが新しい文があれば、送り直す（ほかの端末が古い内容で上書きしても、この端末の変更が消えたままにならないように）
+ */
+function mergeRemoteSentences(d: Payload) {
+  let mineIsNewer = false;
+  d.lib.forEach((r, i) => {
+    const s = ST.sentences[i];
+    if (!s || s.text !== r.t) return;
+    if ((r.u || 0) > s.blocksAt) {
+      dropPress(i);
+      s.blocks = validBlocks(r.b, s.words.length);
+      s.blocksAt = r.u;
+    }
+    const theirsOpenAt = r.v || 0,
+      mineOpenAt = s.openAt || 0;
+    // 展開の時刻が同じなら、展開しているほうにそろえる
+    if (theirsOpenAt > mineOpenAt || (theirsOpenAt === mineOpenAt && r.o && !s.open)) {
+      s.open = !!r.o;
+      s.openAt = theirsOpenAt;
+    }
+    if (s.blocksAt > (r.u || 0) || (s.openAt || 0) > theirsOpenAt) mineIsNewer = true;
+  });
+  if (mineIsNewer) ST.bookSent = '';
+  setSyncStatus('同期済み');
+  renderWhenIdle();
+}
+/** Driveの本が変わったとき（中身の形は送る側で決まっているが、古い版や壊れたデータもあり得るので、値ごとに確かめる） */
+export function onRemoteBook(snap: Snapshot<Payload>) {
   if (snap.metadata.hasPendingWrites) return;
   if (!snap.exists) {
-    ST.READY = true;
-    if (!ST.S.length) {
+    ST.bookReady = true;
+    if (!ST.sentences.length) {
       // 一覧には届いたが、本の中身はまだ（元の端末からの送信が終わっていない、失敗した など）。届くまで待つ
-      setSync('このリーディングリストの中身は、まだ届いていません（元の端末で同期すると届きます）');
+      setSyncStatus('このリーディングリストの中身は、まだ届いていません（元の端末で同期すると届きます）');
       return;
     }
-    setSync('同期済み');
-    push();
+    setSyncStatus('同期済み');
+    schedulePush();
     return;
   }
   const d = snap.data();
   // 中身が壊れている、または空（古い版のアプリが送った空の本など）なら採用せず、この端末の内容で直す
-  if (!Array.isArray(d.lib) || (!d.lib.length && ST.S.length)) {
-    ST.READY = true;
-    ST.LAST = '';
-    push();
+  if (!Array.isArray(d.lib) || (!d.lib.length && ST.sentences.length)) {
+    ST.bookReady = true;
+    ST.bookSent = '';
+    schedulePush();
     return;
   }
-  const p = JSON.stringify({ lu: d.lu, cfg: d.cfg, lib: d.lib, ls: d.ls, lt: d.lt });
-  if ((d.lt || 0) > ST.LT) {
-    ST.LS = d.ls || 0;
-    ST.LT = d.lt;
-    if (!ST.READY) setTimeout(toLast, 60);
+  const payload = JSON.stringify({ lu: d.lu, cfg: d.cfg, lib: d.lib, ls: d.ls, lt: d.lt });
+  // 最後に読んだ文は、新しいほう
+  if ((d.lt || 0) > ST.lastSentenceAt) {
+    ST.lastSentence = d.ls || 0;
+    ST.lastSentenceAt = d.lt;
+    if (!ST.bookReady) setTimeout(scrollToLastRead, 60);
   }
-  ST.READY = true;
-  if (p === ST.LAST) return;
-  if (
-    (d.lu || 0) > ST.LU ||
-    !ST.S.length ||
-    (isSample() && !(d.lib.length === ST.S.length && d.lib.every((r, i) => ST.S[i].t === r.t)))
-  ) {
-    if (ST.P) {
-      clearTimeout(ST.P.tm);
-      ST.P = null;
-    }
-    ST.S = d.lib.map((r, i) => {
-      const s = mk(r);
-      s.b = vb(r.b, s.w.length);
-      s.u = r.u || 0;
-      s.open = !!r.o;
-      s.v = r.v || 0;
-      return s;
-    });
-    ST.CFG = d.cfg;
-    ST.LU = d.lu || 0;
-    ST.U = [];
-    ST.R = [];
-    ST.LAST = p;
-    setSync('同期済み');
-    render();
-  } else if ((d.lu || 0) < ST.LU) {
-    ST.LAST = '';
-    push();
-  } else {
-    // 文ごとに新しいほうを採用する。この端末のほうが新しい文があれば、送り直す
-    // （ほかの端末が古い内容で上書きしたときに、この端末の変更が同期先から消えたままにならないように）
-    let mine = false;
-    d.lib.forEach((r, i) => {
-      const s = ST.S[i];
-      if (s && s.t === r.t) {
-        if ((r.u || 0) > s.u) {
-          if (ST.P && ST.P.s === i) {
-            clearTimeout(ST.P.tm);
-            ST.P = null;
-          }
-          s.b = vb(r.b, s.w.length);
-          s.u = r.u;
-        }
-        if ((r.v || 0) > (s.v || 0) || ((r.v || 0) === (s.v || 0) && r.o && !s.open)) {
-          s.open = !!r.o;
-          s.v = r.v || 0;
-        }
-        if (s.u > (r.u || 0) || (s.v || 0) > (r.v || 0)) mine = true;
-      }
-    });
-    if (mine) ST.LAST = '';
-    setSync('同期済み');
-    rdr();
-  }
+  ST.bookReady = true;
+  if (payload === ST.bookSent) return; // 自分が送った内容
+  const theirs = d.lu || 0;
+  // サンプルのままの本は、内容が違えば相手を採用する（初めての端末のサンプルで、本物を上書きしないように）
+  const sampleDiffers =
+    isSample() && !(d.lib.length === ST.sentences.length && d.lib.every((r, i) => ST.sentences[i].text === r.t));
+  if (theirs > ST.importedAt || !ST.sentences.length || sampleDiffers) adoptRemoteBook(d, payload);
+  else if (theirs < ST.importedAt) {
+    // こちらの取り込みのほうが新しい：送り直す
+    ST.bookSent = '';
+    schedulePush();
+  } else mergeRemoteSentences(d);
 }
-// 同じ端末のほかのタブが保存した本を合わせる。取り込みが新しければ丸ごと採用、同じなら文ごとに新しいほう
-export function fromTab(j: SavedBook | null) {
-  if (!j || !Array.isArray(j.S)) return;
-  const lt = (j.LT || 0) > ST.LT;
-  if (lt) {
-    ST.LS = j.LS || 0;
-    ST.LT = j.LT;
+/** 同じ端末のほかのタブが保存した本を合わせる。取り込みが新しければ丸ごと採用、同じなら文ごとに新しいほう */
+export function mergeFromTab(saved: SavedBook | null) {
+  if (!saved || !Array.isArray(saved.S)) return;
+  const lastReadChanged = (saved.LT || 0) > ST.lastSentenceAt;
+  if (lastReadChanged) {
+    ST.lastSentence = saved.LS || 0;
+    ST.lastSentenceAt = saved.LT;
   }
-  if ((j.LU || 0) > ST.LU) {
-    if (ST.P) {
-      clearTimeout(ST.P.tm);
-      ST.P = null;
-    }
-    ST.S = j.S.map(r => {
-      const s = mk(r);
-      s.b = vb(r.b, s.w.length);
-      s.u = r.u || 0;
-      s.open = !!r.open;
-      s.v = r.v || 0;
-      return s;
-    });
-    ST.CFG = j.CFG || ST.CFG;
-    ST.LU = j.LU;
-    ST.U = [];
-    ST.R = [];
+  const theirs = saved.LU || 0;
+  if (theirs > ST.importedAt) {
+    dropPress();
+    ST.sentences = saved.S.map((r: SavedSentence) => sentenceFrom(r, r.open));
+    ST.cfg = saved.CFG || ST.cfg;
+    ST.importedAt = saved.LU;
+    ST.undoStack = [];
+    ST.redoStack = [];
     render();
     return;
   }
-  if ((j.LU || 0) < ST.LU) {
-    if (lt) markLast();
+  if (theirs < ST.importedAt) {
+    if (lastReadChanged) updateLastReadMark();
     return;
   }
-  const ch: number[] = [];
-  j.S.forEach((r, i) => {
-    const s = ST.S[i];
-    if (!s || !r || s.t !== r.t) return;
+  const changed: number[] = [];
+  saved.S.forEach((r, i) => {
+    const s = ST.sentences[i];
+    if (!s || !r || s.text !== r.t) return;
     let c = false;
-    if ((r.u || 0) > s.u) {
-      if (ST.P && ST.P.s === i) {
-        clearTimeout(ST.P.tm);
-        ST.P = null;
-      }
-      s.b = vb(r.b, s.w.length);
-      s.u = r.u;
+    if ((r.u || 0) > s.blocksAt) {
+      dropPress(i);
+      s.blocks = validBlocks(r.b, s.words.length);
+      s.blocksAt = r.u;
       c = true;
     }
-    if ((r.v || 0) > (s.v || 0)) {
+    if ((r.v || 0) > (s.openAt || 0)) {
       s.open = !!r.open;
-      s.v = r.v;
+      s.openAt = r.v;
       c = true;
     }
-    if (c) ch.push(i);
+    if (c) changed.push(i);
   });
-  if (ch.length) renderS(ch);
-  else if (lt) markLast();
+  if (changed.length) renderSentences(changed);
+  else if (lastReadChanged) updateLastReadMark();
 }
-export function pushIdx() {
-  if (!ST.IREF || !ST.IREADY) return;
-  const p = JSON.stringify(ST.IDX);
-  if (p === ST.IL) return;
-  ST.IL = p;
-  ST.IREF.set({ books: JSON.parse(p) }).catch(() => {
-    ST.IL = '';
+
+// ---- 一覧 ----
+
+/** 一覧を送る（前に送った内容と同じなら送らない） */
+export function pushItems() {
+  if (!ST.itemsDoc || !ST.itemsReady) return;
+  const json = JSON.stringify(ST.items);
+  if (json === ST.itemsSent) return;
+  ST.itemsSent = json;
+  ST.itemsDoc.set({ books: JSON.parse(json) }).catch(() => {
+    ST.itemsSent = '';
   });
-}
-export function remoteIdx(snap: Snapshot<IndexDoc>) {
-  if (snap.metadata.hasPendingWrites) return;
-  ST.IREADY = true;
-  setSync('同期済み');
-  if (snap.exists && Array.isArray(snap.data().books)) {
-    const books = snap.data().books;
-    mergeIdx(books);
-    fixIdx();
-    // 合わせた結果が同期先の内容と違えば（この端末だけが知っている変更があれば）送る。同じなら送らない。
-    // ほかの端末が古い一覧で上書きしても、この端末の変更（削除など）が同期先から消えたままにならないように
-    ST.IL = sameIdx(ST.IDX, books) ? JSON.stringify(ST.IDX) : '';
-    if (!ST.GONE) {
-      ST.GONE = true;
-      ST.IDX.filter(b => b.del && b.k !== 'f' && !b.gone).forEach(b =>
-        ST.COL!.doc(b.id === 'main' ? 'library' : 'b-' + b.id)
-          .delete()
-          .then(() => {
-            b.gone = true;
-            try {
-              localStorage.setItem('slr-idx', JSON.stringify(ST.IDX));
-            } catch (e) {}
-          })
-          .catch(() => {}),
-      );
-    }
-    ST.IDX.filter(b => b.del && b.id !== ST.CUR).forEach(b => {
-      try {
-        localStorage.removeItem('slr-b-' + b.id);
-      } catch (e) {}
-    });
-    try {
-      localStorage.setItem('slr-idx', JSON.stringify(ST.IDX));
-    } catch (e) {}
-    afterIdx();
-  }
-  pushIdx();
 }
 /** 2つの一覧が同じ内容か（項目の並び順や、項目の中の値の並び順の違いは無視する） */
-export function sameIdx(a: Entry[], b: Entry[]) {
-  const k = (l: Entry[]) =>
-    l
+export function sameItems(a: Entry[], b: Entry[]) {
+  const key = (items: Entry[]) =>
+    items
       .map(e => JSON.stringify(e, Object.keys(e).sort()))
       .sort()
       .join('\n');
-  return k(a) === k(b);
+  return key(a) === key(b);
 }
-export function subscribeBook() {
-  if (!ST.COL || !ST.CUR) return;
-  ST.REF = ST.COL.doc(ST.CUR === 'main' ? 'library' : 'b-' + ST.CUR);
-  setSync('接続中…');
-  ST.UNSUB = ST.REF.onSnapshot(remote, syncErr);
-  setTimeout(() => {
-    if (!ST.READY && ST.REF) setSync('同期先に届いていません');
-  }, 10000);
+/** 削除済みなのにDriveに残っている本のファイルを片付ける（起動して最初の1回だけ） */
+function cleanUpDeletedBooks() {
+  if (ST.cleanedUp) return;
+  ST.cleanedUp = true;
+  for (const b of ST.items.filter(b => b.del && b.k !== 'f' && !b.gone))
+    ST.drive!.doc(bookFileName(b.id))
+      .delete()
+      .then(() => {
+        b.gone = true;
+        saveItemsLocally();
+      })
+      .catch(() => {});
 }
-export const DR = 'https://www.googleapis.com/drive/v3/',
-  DU = 'https://www.googleapis.com/upload/drive/v3/',
-  POLL: (() => Promise<void>)[] = [];
-// NOASK：ログイン窓を閉じたあと、この時刻まで自動では開かない
-export async function dr(
+function saveItemsLocally() {
+  try {
+    localStorage.setItem(ITEMS_KEY, JSON.stringify(ST.items));
+  } catch (e) {}
+}
+/** Driveの一覧が変わったとき */
+export function onRemoteItems(snap: Snapshot<IndexDoc>) {
+  if (snap.metadata.hasPendingWrites) return;
+  ST.itemsReady = true;
+  setSyncStatus('同期済み');
+  const remote = snap.exists ? snap.data().books : null;
+  if (Array.isArray(remote)) {
+    mergeItems(remote);
+    repairParents();
+    // 合わせた結果が同期先の内容と違えば（この端末だけが知っている変更があれば）送る。同じなら送らない。
+    // ほかの端末が古い一覧で上書きしても、この端末の変更（削除など）が同期先から消えたままにならないように
+    ST.itemsSent = sameItems(ST.items, remote) ? JSON.stringify(ST.items) : '';
+    cleanUpDeletedBooks();
+    // ほかの端末で削除された本の、この端末のデータを消す（開いている本は、閉じるときに消す）
+    for (const b of ST.items.filter(b => b.del && b.id !== ST.curBook))
+      try {
+        localStorage.removeItem(bookKey(b.id));
+      } catch (e) {}
+    saveItemsLocally();
+    afterItemsChanged();
+  }
+  pushItems();
+}
+
+// ---- Driveのファイル ----
+
+export const DRIVE_API = 'https://www.googleapis.com/drive/v3/',
+  DRIVE_UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3/';
+/** 見張っているファイルの確認（「今すぐ同期」で全部を呼ぶ） */
+export const pollers: (() => Promise<void>)[] = [];
+/** DriveのAPIを呼ぶ。トークンがない・切れたときは NEED_LOGIN、うまくいかなければ「Drive 状態番号」の失敗にする */
+export async function driveFetch(
   url: string,
   opt: { method?: string; headers?: Record<string, string>; body?: string } = {},
 ): Promise<Response> {
-  if (!(ST.TK && Date.now() < ST.TKX - 30000)) throw new Error('NEEDLOGIN');
+  if (!hasToken(30000)) throw new Error(NEED_LOGIN);
   const r = await fetch(url, {
     ...opt,
-    headers: { Authorization: 'Bearer ' + ST.TK, ...(opt.headers || {}) },
+    headers: { Authorization: 'Bearer ' + ST.token, ...(opt.headers || {}) },
   });
   if (r.status === 401) {
-    ST.TKX = 0;
-    throw new Error('NEEDLOGIN');
+    ST.tokenExpiry = 0;
+    throw new Error(NEED_LOGIN);
   }
   if (!r.ok) throw new Error('Drive ' + r.status);
   return r;
 }
-export const DC = new Map<string, DDoc>();
-export class DDoc {
+const NOT_FOUND = 'Drive 404';
+/** 名前ごとに1つずつ作る、Driveのファイルの窓口 */
+export const driveDocs = new Map<string, DriveDoc>();
+/** Driveのアプリ専用領域にある、1つのJSONファイル */
+export class DriveDoc {
   /** ファイル名 */
-  declare n: string;
+  declare fileName: string;
   /** DriveのファイルID（まだ分からなければ null） */
   declare id: string | null;
-  /** 最後に読んだ・書いた版 */
-  declare ver: string | null;
+  /** 最後に読んだ・書いた版（同じ版なら読み直さない） */
+  declare version: string | null;
   /** 最後に知らせた状態（'e'：ある、'n'：ない） */
-  declare st: 'e' | 'n' | null;
+  declare lastState: 'e' | 'n' | null;
   /** 書き込みの順番待ち */
-  declare q: Promise<unknown>;
-  constructor(n: string) {
-    this.n = n + '.json';
+  declare queue: Promise<unknown>;
+  constructor(name: string) {
+    this.fileName = name + '.json';
     this.id = null;
-    this.ver = null;
-    this.st = null;
-    this.q = Promise.resolve();
+    this.version = null;
+    this.lastState = null;
+    this.queue = Promise.resolve();
   }
-  // 同名ファイルが複数あるときは、いちばん古いものを使う（端末間で同じファイルを選ぶため）
-  async fid(): Promise<string | null> {
+  /** ファイルIDを調べる。同名ファイルが複数あるときは、いちばん古いものを使う（どの端末も同じファイルを選ぶため） */
+  async fileId(): Promise<string | null> {
     if (this.id) return this.id;
+    const query = encodeURIComponent("name='" + this.fileName + "' and trashed=false");
     const r = await (
-      await dr(
-        DR +
+      await driveFetch(
+        DRIVE_API +
           'files?spaces=appDataFolder&pageSize=10&orderBy=createdTime&fields=files(id,createdTime)&q=' +
-          encodeURIComponent("name='" + this.n + "' and trashed=false"),
+          query,
       )
     ).json();
-    return (this.id = (r.files && r.files[0] && r.files[0].id) || null);
+    return (this.id = r.files?.[0]?.id || null);
   }
-  // 書き込みは1件ずつ順番に実行する（同時実行による二重作成と、古い内容の上書きを防ぐ）
-  set(o: unknown): Promise<void> {
-    const run = () => this.put(o),
-      p = this.q.then(run, run);
-    this.q = p.catch(() => {});
-    return p;
+  /** 書き込む。書き込みは1件ずつ順番に実行する（同時実行による二重作成と、古い内容の上書きを防ぐ） */
+  set(data: unknown): Promise<void> {
+    const run = () => this.write(data),
+      done = this.queue.then(run, run);
+    this.queue = done.catch(() => {});
+    return done;
   }
-  async put(o: unknown, retry = true): Promise<void> {
-    const body = JSON.stringify(o);
-    let id = await this.fid();
+  /** 書き込む（ファイルがなければ作る。ほかの端末に消されていたら、作り直して1回だけやり直す） */
+  async write(data: unknown, retry = true): Promise<void> {
+    const body = JSON.stringify(data);
+    let id = await this.fileId();
     try {
       if (!id) {
-        const c = await (
-          await dr(DR + 'files?fields=id', {
+        const created = await (
+          await driveFetch(DRIVE_API + 'files?fields=id', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ name: this.n, parents: ['appDataFolder'] }),
+            body: JSON.stringify({ name: this.fileName, parents: ['appDataFolder'] }),
           })
         ).json();
-        id = this.id = c.id;
+        id = this.id = created.id;
       }
-      const j = await (
-        await dr(DU + 'files/' + id + '?uploadType=media&fields=id,version', {
+      const written = await (
+        await driveFetch(DRIVE_UPLOAD_API + 'files/' + id + '?uploadType=media&fields=id,version', {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body,
         })
       ).json();
-      this.id = j.id;
-      this.ver = String(j.version);
+      this.id = written.id;
+      this.version = String(written.version);
     } catch (e) {
-      if (retry && (e as Error).message === 'Drive 404') {
+      if (retry && (e as Error).message === NOT_FOUND) {
         this.id = null;
-        this.ver = null;
-        return this.put(o, false);
+        this.version = null;
+        return this.write(data, false);
       }
       throw e;
     }
   }
+  /** ファイルを消す（書き込み待ちが済んでから） */
   async delete() {
-    await this.q.catch(() => {});
-    const id = await this.fid();
-    if (id) {
-      await dr(DR + 'files/' + id, { method: 'DELETE' });
-      this.id = null;
-    }
+    await this.queue.catch(() => {});
+    const id = await this.fileId();
+    if (!id) return;
+    await driveFetch(DRIVE_API + 'files/' + id, { method: 'DELETE' });
+    this.id = null;
   }
+  /** 読む。ファイルがなければ null、前に読んだ・書いた版のままなら 'same' */
   async read(): Promise<unknown> {
-    const id = await this.fid();
+    const id = await this.fileId();
     if (!id) return null;
-    let m;
+    let meta;
     try {
-      m = await (await dr(DR + 'files/' + id + '?fields=version')).json();
+      meta = await (await driveFetch(DRIVE_API + 'files/' + id + '?fields=version')).json();
     } catch (e) {
-      if ((e as Error).message === 'Drive 404') {
-        this.id = null;
-        this.ver = null;
-        return null;
-      }
-      throw e;
+      if ((e as Error).message !== NOT_FOUND) throw e;
+      this.id = null;
+      this.version = null;
+      return null;
     }
-    if (String(m.version) === this.ver) return 'same';
-    const d = await (await dr(DR + 'files/' + id + '?alt=media')).json();
-    this.ver = String(m.version);
-    return d;
+    if (String(meta.version) === this.version) return 'same';
+    const data = await (await driveFetch(DRIVE_API + 'files/' + id + '?alt=media')).json();
+    this.version = String(meta.version);
+    return data;
   }
-  onSnapshot<T>(cb: (s: Snapshot<T>) => void, err?: (e: unknown) => void): () => void {
-    let on = true;
-    this.ver = null;
-    this.st = null;
-    const tick = async () => {
-      if (!on) return;
+  /**
+   * ファイルを見張る：すぐと、約20秒ごと、画面を開き直したときに読み、変わっていれば onChange に渡す。
+   * 見張りをやめる関数を返す
+   */
+  watch<T>(onChange: (s: Snapshot<T>) => void, onError?: (e: unknown) => void): () => void {
+    let active = true;
+    this.version = null;
+    this.lastState = null;
+    const check = async () => {
+      if (!active) return;
       try {
-        const d = await this.read();
-        if (d === 'same') return;
-        if (!d && this.st === 'n') return;
-        this.st = d ? 'e' : 'n';
-        cb({ exists: !!d, data: () => d as T, metadata: { hasPendingWrites: false } });
+        const data = await this.read();
+        if (data === 'same') return;
+        if (!data && this.lastState === 'n') return; // ないままなら、知らせ直さない
+        this.lastState = data ? 'e' : 'n';
+        onChange({ exists: !!data, data: () => data as T, metadata: { hasPendingWrites: false } });
       } catch (e) {
-        err && err(e);
+        onError?.(e);
       }
     };
-    const vis = () => {
-      if (document.visibilityState === 'visible') tick();
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') check();
     };
-    const iv = setInterval(tick, 20000);
-    document.addEventListener('visibilitychange', vis);
-    POLL.push(tick);
-    tick();
+    const interval = setInterval(check, POLL_MS);
+    document.addEventListener('visibilitychange', onVisible);
+    pollers.push(check);
+    check();
     return () => {
-      on = false;
-      clearInterval(iv);
-      document.removeEventListener('visibilitychange', vis);
-      const k = POLL.indexOf(tick);
-      if (k >= 0) POLL.splice(k, 1);
+      active = false;
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisible);
+      const i = pollers.indexOf(check);
+      if (i >= 0) pollers.splice(i, 1);
     };
   }
 }
-export const syncErr = (e: unknown) =>
-  setSync(
-    e && (e as Error).message === 'NEEDLOGIN'
-      ? Date.now() < ST.NOASK
-        ? '再ログインが必要です（設定または一覧画面の同期ボタンを押してください）'
-        : '再ログインが必要です（画面を1回タップしてください）'
-      : '同期エラー（通信を確認してください）',
-  );
+
+// ---- 同期の開始 ----
+
+/** 開いている本の見張りを始める */
+export function watchBook() {
+  if (!ST.drive || !ST.curBook) return;
+  ST.bookDoc = ST.drive.doc(bookFileName(ST.curBook));
+  setSyncStatus('接続中…');
+  ST.unwatchBook = ST.bookDoc.watch(onRemoteBook, showSyncError);
+  setTimeout(() => {
+    if (!ST.bookReady && ST.bookDoc) setSyncStatus('同期先に届いていません');
+  }, CONNECT_WARN_MS);
+}
+/** 同期を始める（一覧と、開いている本の見張り） */
 export function startSync() {
-  if (ST.COL) return;
-  ST.COL = {
-    doc: (n: string) => {
-      let d = DC.get(n);
-      if (!d) {
-        d = new DDoc(n);
-        DC.set(n, d);
+  if (ST.drive) return;
+  ST.drive = {
+    doc: (name: string) => {
+      let doc = driveDocs.get(name);
+      if (!doc) {
+        doc = new DriveDoc(name);
+        driveDocs.set(name, doc);
       }
-      return d;
+      return doc;
     },
   };
-  ST.IREF = ST.COL.doc('index');
-  ST.IREADY = false;
-  ST.IREF.onSnapshot(remoteIdx, syncErr);
-  if (ST.CUR) subscribeBook();
+  ST.itemsDoc = ST.drive.doc(ITEMS_FILE);
+  ST.itemsReady = false;
+  ST.itemsDoc.watch(onRemoteItems, showSyncError);
+  if (ST.curBook) watchBook();
 }
-// 今すぐ同期：先に同期先を読んで合わせてから送る（読む前に送ると、ほかの端末の新しい変更を古い内容で上書きしてしまう）
+/** 今すぐ同期：先にDriveを読んで合わせてから送る（読む前に送ると、ほかの端末の新しい変更を古い内容で上書きしてしまう） */
 export function syncNow() {
-  Promise.all(POLL.slice().map(f => f())).finally(() => {
-    ST.LAST = '';
-    push();
-    ST.IL = '';
-    pushIdx();
+  Promise.all(pollers.slice().map(check => check())).finally(() => {
+    ST.bookSent = '';
+    schedulePush();
+    ST.itemsSent = '';
+    pushItems();
   });
 }
+/** ログインできたので、同期を始める（始まっていれば、今すぐ同期） */
 export function beginSync() {
-  ST.WANT = false;
-  ST.NOASK = 0;
+  ST.syncWanted = false;
+  ST.noAutoLoginUntil = 0;
   try {
-    localStorage.setItem('slr-sync', '1');
-  } catch (x) {}
-  ST.SYNCON = true;
-  if (ST.COL) syncNow();
+    localStorage.setItem(SYNC_KEY, '1');
+  } catch (e) {}
+  ST.syncOn = true;
+  if (ST.drive) syncNow();
   else startSync();
-  syb('今すぐ同期');
+  setSyncButtons('今すぐ同期');
 }
-export function lateToken(late?: boolean) {
-  if (ST.WANT) beginSync();
-  else if (late && ST.SYNCON) {
-    ST.NOASK = 0;
+/** ログインが完了したとき（late：待ち時間の上限を過ぎた、または打ち切ったあとの完了） */
+export function onLateToken(late?: boolean) {
+  if (ST.syncWanted) beginSync();
+  else if (late && ST.syncOn) {
+    ST.noAutoLoginUntil = 0;
     syncNow();
   }
 }
-// 画面の操作の受け付けなど（main.js から1回だけ呼ぶ）
+
+// ---- 画面の操作の受け付け（main.js から1回だけ呼ぶ） ----
+
+/** 同じ端末のほかのタブが保存したとき（一覧、開いている本、設定） */
+function onStorage(e: StorageEvent) {
+  if (!e.newValue) return;
+  let value;
+  try {
+    value = JSON.parse(e.newValue);
+  } catch (x) {
+    return;
+  }
+  if (e.key === ITEMS_KEY && Array.isArray(value)) {
+    if (mergeItems(value)) {
+      repairParents();
+      saveItems();
+      afterItemsChanged();
+    }
+  } else if (ST.curBook && e.key === bookKey(ST.curBook)) mergeFromTab(value);
+  else if (e.key === SETTINGS_KEY) {
+    applySettings(value);
+    if (ST.curBook) renderWhenIdle();
+    else fitGuides();
+  }
+}
+/** 同期ボタン：必要ならログインしてから、同期を始める（または今すぐ同期） */
+async function onSyncButton() {
+  ST.syncWanted = true;
+  try {
+    if (!hasToken()) await getToken(true);
+    if (ST.syncWanted) beginSync();
+  } catch (e) {
+    const message = (e as Error).message;
+    if (message !== SUPERSEDED) setSyncStatus(message || 'ログインできませんでした');
+  }
+}
+/**
+ * 同期中にログインが切れていたら、画面のどこかを押したときに自動でログインし直す
+ * （ブラウザは、利用者の操作のときしかログイン窓を開かせないため）。ログイン関係のボタンは、それぞれの処理に任せる
+ */
+function renewOnTap(e: MouseEvent) {
+  if (!ST.syncOn || ST.renewing || hasToken() || Date.now() < ST.noAutoLoginUntil) return;
+  const target = e.target as Element;
+  if (target.closest?.('#gs-login,.sybtn,#gs-tabs,#gs-go,#gs-re')) return;
+  ST.renewing = true;
+  getToken()
+    .then(() => {
+      ST.renewing = false;
+      syncNow();
+    })
+    .catch(err => {
+      ST.renewing = false;
+      if (err.message === SUPERSEDED) return;
+      ST.noAutoLoginUntil = Date.now() + NO_AUTO_LOGIN_MS;
+      showSyncError({ message: NEED_LOGIN });
+    });
+}
 export function init() {
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') flush();
+    if (document.visibilityState === 'hidden') flushPush();
   });
-  addEventListener('pagehide', flush);
-  addEventListener('storage', e => {
-    if (!e.newValue) return;
-    let j;
-    try {
-      j = JSON.parse(e.newValue);
-    } catch (x) {
-      return;
-    }
-    if (e.key === 'slr-idx' && Array.isArray(j)) {
-      if (mergeIdx(j)) {
-        fixIdx();
-        saveIdx();
-        afterIdx();
-      }
-    } else if (ST.CUR && e.key === 'slr-b-' + ST.CUR) fromTab(j);
-    else if (e.key === 'slr-opt') {
-      applyO(j);
-      if (ST.CUR) rdr();
-      else fit();
-    }
-  });
-  document.querySelectorAll<HTMLElement>('.sybtn').forEach(
-    b =>
-      (b.onclick = async () => {
-        ST.WANT = true;
-        try {
-          if (!(ST.TK && Date.now() < ST.TKX - 60000)) await gtoken(true);
-          if (ST.WANT) beginSync();
-        } catch (e) {
-          if ((e as Error).message !== SUP) setSync((e as Error).message || 'ログインできませんでした');
-        }
-      }),
-  );
-  document.addEventListener(
-    'click',
-    e => {
-      if (!ST.SYNCON || ST.RENEWING || (ST.TK && Date.now() < ST.TKX - 60000) || Date.now() < ST.NOASK)
-        return;
-      const tg = e.target as Element;
-      if (tg.closest && tg.closest('#gs-login,.sybtn,#gs-tabs,#gs-go,#gs-re')) return;
-      ST.RENEWING = true;
-      gtoken()
-        .then(() => {
-          ST.RENEWING = false;
-          syncNow();
-        })
-        .catch(e => {
-          ST.RENEWING = false;
-          if (e.message === SUP) return;
-          ST.NOASK = Date.now() + 300000;
-          syncErr({ message: 'NEEDLOGIN' });
-        });
-    },
-    true,
-  );
+  addEventListener('pagehide', flushPush);
+  addEventListener('storage', onStorage);
+  document.querySelectorAll<HTMLElement>('.sybtn').forEach(button => (button.onclick = onSyncButton));
+  document.addEventListener('click', renewOnTap, true);
 }

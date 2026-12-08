@@ -1,99 +1,114 @@
 // Googleのログイン（アクセストークン）と、スプレッドシートのAPI
 import { ST } from './state.js';
-import { lateToken } from './sync.js';
+import { onLateToken } from './sync.js';
 import { $ } from './util.js';
 import type { Timer } from './types.js';
-export const GID = '253445604098-2ft9usle3v44ob68854b2ln3m3i3jefb.apps.googleusercontent.com',
-  GSC = 'https://www.googleapis.com/auth/spreadsheets.readonly https://www.googleapis.com/auth/drive.appdata';
-export const gst = () => {
-  $('#gs-st').textContent = ST.TK && Date.now() < ST.TKX ? 'ログイン済み' : '未ログイン';
+
+export const CLIENT_ID = '253445604098-2ft9usle3v44ob68854b2ln3m3i3jefb.apps.googleusercontent.com',
+  SCOPES = 'https://www.googleapis.com/auth/spreadsheets.readonly https://www.googleapis.com/auth/drive.appdata';
+/** 打ち切ったログイン要求の失敗の印（利用者には表示しない） */
+export const SUPERSEDED = 'SUPERSEDED';
+/** ログインが必要なことを表す失敗の印（同期の表示で、再ログインを案内する） */
+export const NEED_LOGIN = 'NEEDLOGIN';
+
+/** トークンがあり、期限まで marginMs 以上残っているか */
+export const hasToken = (marginMs = 60000) => !!ST.token && Date.now() < ST.tokenExpiry - marginMs;
+export const showLoginState = () => {
+  $('#gs-st').textContent = hasToken(0) ? 'ログイン済み' : '未ログイン';
 };
-export const SUP = 'SUPERSEDED';
-export function gtoken(force?: boolean): Promise<string> {
-  if (ST.TK && Date.now() < ST.TKX - 60000) return Promise.resolve(ST.TK);
-  if (ST.GP && !force) return ST.GP;
-  const p = gtok().finally(() => {
-    if (ST.GP === p) ST.GP = null;
+/**
+ * アクセストークンを得る（有効なものがあればそれを使い、なければログイン窓を開く）。
+ * 処理中の要求があればそれを待つ。force なら、処理中の要求を打ち切って新しく窓を開く
+ */
+export function getToken(force?: boolean): Promise<string> {
+  if (hasToken()) return Promise.resolve(ST.token!);
+  if (ST.tokenRequest && !force) return ST.tokenRequest;
+  const request = requestToken().finally(() => {
+    if (ST.tokenRequest === request) ST.tokenRequest = null;
   });
-  ST.GP = p;
-  return p;
+  ST.tokenRequest = request;
+  return request;
 }
-export function gtok(): Promise<string> {
-  return new Promise<string>((ok, ng) => {
-    if (ST.TK && Date.now() < ST.TKX - 60000) return ok(ST.TK);
-    const oa = window.google?.accounts?.oauth2;
-    if (!oa) {
-      ng(new Error('Googleのログイン部品を読み込めていません。通信を確認してください。'));
+type OAuth2 = NonNullable<NonNullable<NonNullable<Window['google']>['accounts']>['oauth2']>;
+/** ログイン部品（初めて使うときに作る）。完了・失敗は、そのときの受け取り口（ST.onToken・ST.onTokenError）へ渡す */
+function tokenClient(oauth2: OAuth2) {
+  ST.tokenClient =
+    ST.tokenClient ||
+    oauth2.initTokenClient({
+      client_id: CLIENT_ID,
+      scope: SCOPES,
+      callback: r => ST.onToken?.(r),
+      error_callback: e =>
+        ST.onTokenError?.(
+          new Error(
+            e && e.type === 'popup_closed'
+              ? 'ログインのウィンドウが閉じられました'
+              : 'ログインできませんでした（ポップアップがブロックされていないか確認してください）',
+          ),
+        ),
+    });
+  return ST.tokenClient;
+}
+/**
+ * ログイン窓を開いて、トークンを受け取る。応答がないまま待ち時間の上限を過ぎたら失敗にする。
+ * 上限を過ぎたあとや、打ち切ったあとに完了したログインも、トークンは受け取って同期を始める（onLateToken）
+ */
+export function requestToken(): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    if (hasToken()) return resolve(ST.token!);
+    const oauth2 = window.google?.accounts?.oauth2;
+    if (!oauth2) {
+      reject(new Error('Googleのログイン部品を読み込めていません。通信を確認してください。'));
       return;
     }
-    const tc = (ST.TC =
-      ST.TC ||
-      oa.initTokenClient({
-        client_id: GID,
-        scope: GSC,
-        callback: r => ST.TCB && ST.TCB(r),
-        error_callback: e =>
-          ST.TNG &&
-          ST.TNG(
-            new Error(
-              e && e.type === 'popup_closed'
-                ? 'ログインのウィンドウが閉じられました'
-                : 'ログインできませんでした（ポップアップがブロックされていないか確認してください）',
-            ),
-          ),
-      }));
-    if (ST.TNG) ST.TNG(new Error(SUP)); // 前の要求は打ち切る（遅れて完了しても、トークンは下のTCBで受け取る）
-    let tm: Timer | 0 = 0,
-      done = false;
-    const fin = (t: string | null, er?: Error) => {
-        clearTimeout(tm);
-        done = true;
-        if (ST.TNG === rej) ST.TNG = null;
-        er ? ng(er) : ok(t as string);
+    const client = tokenClient(oauth2);
+    ST.onTokenError?.(new Error(SUPERSEDED)); // 前の要求は打ち切る
+    let timer: Timer | 0 = 0,
+      settled = false;
+    const finish = (token: string | null, error?: Error) => {
+        clearTimeout(timer);
+        settled = true;
+        if (ST.onTokenError === fail) ST.onTokenError = null;
+        if (error) reject(error);
+        else resolve(token!);
       },
-      rej = (er: Error) => fin(null, er);
-    tm = setTimeout(
-      () => rej(new Error('ログインの応答がありません。もう一度、同期ボタンを押してください。')),
-      ST.GTO,
+      fail = (error: Error) => finish(null, error);
+    timer = setTimeout(
+      () => fail(new Error('ログインの応答がありません。もう一度、同期ボタンを押してください。')),
+      ST.loginTimeout,
     );
-    ST.TCB = r => {
+    ST.onToken = r => {
       if (r.error) {
-        rej(new Error(r.error_description || r.error));
+        fail(new Error(r.error_description || r.error));
         return;
       }
-      const late = done;
-      ST.TK = r.access_token;
-      ST.TKX = Date.now() + (+r.expires_in || 3600) * 1000;
-      gst();
-      fin(r.access_token);
-      setTimeout(() => lateToken(late), 0);
+      const late = settled;
+      ST.token = r.access_token;
+      ST.tokenExpiry = Date.now() + (+r.expires_in || 3600) * 1000;
+      showLoginState();
+      finish(r.access_token);
+      setTimeout(() => onLateToken(late), 0);
     };
-    ST.TNG = rej;
-    tc.requestAccessToken();
+    ST.onTokenError = fail;
+    client.requestAccessToken();
   });
 }
-/** スプレッドシートのAPIを呼ぶ（必要ならログインを求める） */
-export async function gj<T>(url: string): Promise<T> {
-  const t = await gtoken(true),
-    r = await fetch(url, { headers: { Authorization: 'Bearer ' + t } });
+/** スプレッドシートのAPIを呼ぶ（必要ならログインを求める）。失敗したら、理由を利用者向けの文で返す */
+export async function sheetsGet<T>(url: string): Promise<T> {
+  const token = await getToken(true),
+    r = await fetch(url, { headers: { Authorization: 'Bearer ' + token } });
   if (r.status === 401) {
-    ST.TK = null;
-    ST.TKX = 0;
-    gst();
+    ST.token = null;
+    ST.tokenExpiry = 0;
+    showLoginState();
     throw new Error('ログインの期限が切れました。もう一度「Googleでログイン」を押してください。');
   }
-  if (!r.ok) {
-    let m = '';
-    try {
-      m = (await r.json()).error.message;
-    } catch (e) {}
-    throw new Error(
-      r.status === 403
-        ? '権限がないか、APIが有効になっていません（' + m + '）'
-        : r.status === 404
-          ? 'スプレッドシートが見つかりません。URLとアクセス権を確認してください。'
-          : '読み込みに失敗しました（' + r.status + '）',
-    );
-  }
-  return r.json();
+  if (r.ok) return r.json();
+  let detail = '';
+  try {
+    detail = (await r.json()).error.message;
+  } catch (e) {}
+  if (r.status === 403) throw new Error('権限がないか、APIが有効になっていません（' + detail + '）');
+  if (r.status === 404) throw new Error('スプレッドシートが見つかりません。URLとアクセス権を確認してください。');
+  throw new Error('読み込みに失敗しました（' + r.status + '）');
 }

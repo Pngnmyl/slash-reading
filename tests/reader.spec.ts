@@ -157,7 +157,7 @@ test('名前の入力中は、Ctrl+Z をアプリが横取りしない', async (
   await app.page.locator('#im-open').click();
   await app.page.locator('#im-n').fill('新しい名前');
   await app.page.locator('#im-n').press('Control+z');
-  expect(await app.run(S => S.st.U.length)).toBe(1);
+  expect(await app.run(S => S.st.undoStack.length)).toBe(1);
 });
 
 test('ページめくり：▶で和訳の列、「元の英文に戻る」で英文。戻す操作をすると英文の表示に戻る', async ({ app }) => {
@@ -184,10 +184,7 @@ test('検索モード：単語が辞書へのリンクになり、タップし�
   await expect(app.page.locator('#fd')).toHaveAttribute('aria-pressed', 'true');
   await expect(app.page.locator('#ms')).toHaveText('単語をタップすると、辞書で検索します');
   const link = app.sentence(0).locator('a.w').last();
-  await expect(link).toHaveAttribute(
-    'href',
-    'https://www.oxfordlearnersdictionaries.com/search/english/?q=fine',
-  );
+  await expect(link).toHaveAttribute('href', 'https://www.oxfordlearnersdictionaries.com/search/english/?q=fine');
   await expect(link).toHaveAttribute('target', '_blank');
   await expect(link).toHaveAttribute('rel', /noopener/);
   // 展開した文の単語をタップ：辞書が別のタブで開き、分割はせず、検索モードは終わる

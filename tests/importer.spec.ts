@@ -39,7 +39,10 @@ test.describe('貼り付け', () => {
     await expect(app.page.locator('#im-h')).toBeChecked();
     await app.page.locator('#im-go').click();
     await app.page.locator('#im-ok').click();
-    expect(await app.run(S => S.st.S.map(x => x.t))).toEqual(['Hello there my friend.', 'How are you today?']);
+    expect(await app.run(S => S.st.sentences.map(x => x.text))).toEqual([
+      'Hello there my friend.',
+      'How are you today?',
+    ]);
   });
 
   test('利用者が「1行目は見出し」を操作したら、その選択を優先する', async ({ app }) => {
@@ -50,8 +53,14 @@ test.describe('貼り付け', () => {
     await expect(app.page.locator('#im-h')).toBeChecked();
   });
 
-  test('タブ区切り（スプレッドシートからの貼り付け）：英文とIDの列を自動で選び、残りを表示用にする', async ({ app }) => {
-    await paste(app, 'ID\tJapanese\tEnglish\n1\t最初の文\tThe first sentence is here.\n2\t次の文\tThe second one is here too.', '表');
+  test('タブ区切り（スプレッドシートからの貼り付け）：英文とIDの列を自動で選び、残りを表示用にする', async ({
+    app,
+  }) => {
+    await paste(
+      app,
+      'ID\tJapanese\tEnglish\n1\t最初の文\tThe first sentence is here.\n2\t次の文\tThe second one is here too.',
+      '表',
+    );
     await expect(app.page.locator('#im-dh')).toContainText('タブ区切り');
     await expect(app.page.locator('#im-en')).toHaveValue('2');
     await expect(app.page.locator('#im-id')).toHaveValue('0');
@@ -59,7 +68,7 @@ test.describe('貼り付け', () => {
     await expect(app.page.locator('#im-m .dc[value="1"]')).toBeChecked();
     await app.page.locator('#im-go').click();
     await app.page.locator('#im-ok').click();
-    expect(await app.run(S => S.st.S.map(x => [x.id, x.t, x.x]))).toEqual([
+    expect(await app.run(S => S.st.sentences.map(x => [x.id, x.text, x.columns]))).toEqual([
       ['1', 'The first sentence is here.', ['最初の文']],
       ['2', 'The second one is here too.', ['次の文']],
     ]);
@@ -98,7 +107,7 @@ test.describe('ファイル', () => {
     await app.page.locator('#im-go').click();
     await app.page.locator('#im-ok').click();
     await expect(app.page.locator('#bt')).toHaveText('chapter1');
-    expect(await app.run(S => S.st.S.map(x => [x.t, x.x]))).toEqual([
+    expect(await app.run(S => S.st.sentences.map(x => [x.text, x.columns]))).toEqual([
       ['Good morning everyone.', ['おはよう']],
       ['Well, see you tomorrow.', ['またあした']],
     ]);
@@ -108,10 +117,12 @@ test.describe('ファイル', () => {
     await app.page.locator('#new').click();
     // 「English,和訳\nGood morning everyone.,おはよう」をShift_JISで表したもの
     const sjis = [
-      69, 110, 103, 108, 105, 115, 104, 44, 152, 97, 150, 243, 10, 71, 111, 111, 100, 32, 109, 111, 114, 110, 105,
-      110, 103, 32, 101, 118, 101, 114, 121, 111, 110, 101, 46, 44, 130, 168, 130, 205, 130, 230, 130, 164,
+      69, 110, 103, 108, 105, 115, 104, 44, 152, 97, 150, 243, 10, 71, 111, 111, 100, 32, 109, 111, 114, 110, 105, 110,
+      103, 32, 101, 118, 101, 114, 121, 111, 110, 101, 46, 44, 130, 168, 130, 205, 130, 230, 130, 164,
     ];
-    await app.page.locator('#im-f').setInputFiles({ name: 'sjis.csv', mimeType: 'text/csv', buffer: Buffer.from(sjis) });
+    await app.page
+      .locator('#im-f')
+      .setInputFiles({ name: 'sjis.csv', mimeType: 'text/csv', buffer: Buffer.from(sjis) });
     await expect(app.page.locator('#im-t')).toHaveValue('English,和訳\nGood morning everyone.,おはよう');
   });
 });
@@ -133,7 +144,9 @@ test('取り込み直し：IDが同じで英文も同じ文は分割と展開を
   await expect(app.page.locator('#im-n')).toHaveValue('取り込み直し');
   await app.page
     .locator('#im-t')
-    .fill('ID\tEnglish\n1\tFirst sentence is right here.\n2\tThe second sentence has changed.\n4\tA brand new fourth sentence.');
+    .fill(
+      'ID\tEnglish\n1\tFirst sentence is right here.\n2\tThe second sentence has changed.\n4\tA brand new fourth sentence.',
+    );
   await app.page.locator('#im-go').click();
   await expect(app.page.locator('#im-s')).toHaveText('3文を読み込みます（新規1・変更1（状態を破棄）・削除1・維持1）');
   await app.page.locator('#im-ok').click();
@@ -184,11 +197,11 @@ test('読み込んだあとに、ほかのタブで同じ本が取り込み直�
   await tab.page.locator('#im-t').fill('Newer import from the other tab.');
   await tab.page.locator('#im-go').click();
   await tab.page.locator('#im-ok').click();
-  await expect.poll(() => app.run(S => S.st.S.map(x => x.t))).toEqual(['Newer import from the other tab.']);
+  await expect.poll(() => app.run(S => S.st.sentences.map(x => x.text))).toEqual(['Newer import from the other tab.']);
   // タブ1：古い読み込みを反映しようとしても、反映しない
   await app.page.locator('#im-ok').click();
   await expect(app.page.locator('#im-s')).toContainText('ほかの画面で取り込み直されました');
-  expect(await app.run(S => S.st.S.map(x => x.t))).toEqual(['Newer import from the other tab.']);
+  expect(await app.run(S => S.st.sentences.map(x => x.text))).toEqual(['Newer import from the other tab.']);
 });
 
 test.describe('スプレッドシート', () => {
@@ -225,7 +238,7 @@ test.describe('スプレッドシート', () => {
     await expect(app.page.locator('#im-n')).toHaveValue('単語帳');
     await app.page.locator('#im-go').click();
     await app.page.locator('#im-ok').click();
-    expect(await app.run(S => S.st.S.map(x => [x.t, x.x[0]]))).toEqual([
+    expect(await app.run(S => S.st.sentences.map(x => [x.text, x.columns[0]]))).toEqual([
       ['Hello, "friend", how are you?', 'やあ'],
       ['Line one line two of the text.', '改行入り'],
     ]);

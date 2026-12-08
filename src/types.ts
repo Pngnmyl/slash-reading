@@ -1,41 +1,51 @@
 // データの形（型）の定義。実行時には何も残らない（型のチェックだけに使う）
-import type { DDoc } from './sync.js';
+//
+// 保存データ（SavedBook）・同期データ（Payload）・一覧（Entry）・ブロック（Block）の項目名は短いが、
+// 端末に保存済みのデータや、ほかの端末（古い版を含む）と読み書きする形なので、変えない。
+import type { DriveDoc } from './sync.js';
 
-/** 文の中のひとまとまり（ブロック）。s〜e は単語の番号の範囲（eは含まない）、d は深さ（インデント） */
+/** 文の中のひとまとまり（ブロック） */
 export interface Block {
+  /** 最初の単語の番号 */
   s: number;
+  /** 最後の単語の次の番号（この番号の単語は含まない） */
   e: number;
+  /** 深さ（インデントの段数。0から） */
   d: number;
 }
 
 /** 開いている本の1文 */
 export interface Sentence {
   /** 単語の配列 */
-  w: string[];
+  words: string[];
   /** ブロックの並び */
-  b: Block[];
+  blocks: Block[];
   /** 展開しているか */
   open: boolean;
   /** 英文（単語を空白1つでつないだもの） */
-  t: string;
+  text: string;
   /** 取り込みのIDの列の値（なければ空） */
   id: string;
   /** 和訳などの、表示用の列の値 */
-  x: string[];
+  columns: string[];
   /** ブロックを最後に変えた時刻（端末間の合わせ込みに使う） */
-  u: number;
+  blocksAt: number;
   /** 展開・折りたたみを最後に変えた時刻 */
-  v: number;
+  openAt: number;
   /** ページめくりの位置（0は英文。保存しない） */
-  pg?: number;
+  page?: number;
 }
 
-/** 文を作るときの元の値（保存データ・同期データ・取り込みから） */
+/** 文を作るときの元の値（保存データ・同期データ・取り込みの行。項目の意味は Sentence と同じ） */
 export interface SentenceSource {
+  /** 英文 */
   t: unknown;
   id?: string;
+  /** 表示用の列の値 */
   x?: string[];
+  /** ブロックを最後に変えた時刻 */
   u?: number;
+  /** 展開・折りたたみを最後に変えた時刻 */
   v?: number;
 }
 
@@ -87,27 +97,33 @@ export interface Entry {
   gone?: boolean;
 }
 
-/** 端末に保存する1文 */
+/** 端末に保存する1文（Sentence の、保存する項目） */
 export interface SavedSentence {
+  /** 英文（Sentence.text） */
   t: string;
   id: string;
+  /** 表示用の列の値（Sentence.columns） */
   x: string[];
+  /** ブロック（Sentence.blocks） */
   b: Block[];
+  /** ブロックを最後に変えた時刻（Sentence.blocksAt） */
   u: number;
+  /** 展開・折りたたみを最後に変えた時刻（Sentence.openAt） */
   v: number;
   open: boolean;
 }
 
-/** 端末に保存する本 */
+/** 端末に保存する本（項目の意味は State の同じ名前の値：CFG＝cfg、LU＝importedAt、LS＝lastSentence、LT＝lastSentenceAt） */
 export interface SavedBook {
   CFG: Cfg;
   LU: number;
   LS: number;
   LT: number;
+  /** 文 */
   S: SavedSentence[];
 }
 
-/** Driveに送る1文 */
+/** Driveに送る1文（SavedSentence と同じ。展開しているかは o） */
 export interface PayloadSentence {
   t: string;
   id: string;
@@ -118,7 +134,7 @@ export interface PayloadSentence {
   v: number;
 }
 
-/** Driveに送る本 */
+/** Driveに送る本（lu＝取り込み時刻、ls・lt＝最後に読んだ文とその時刻、lib＝文） */
 export interface Payload {
   lu: number;
   cfg: Cfg;
@@ -139,8 +155,8 @@ export interface Snapshot<T> {
   metadata: { hasPendingWrites: boolean };
 }
 
-/** 元に戻す履歴の1操作（変わった文ごとに、変更前 f と変更後 t のブロック列をJSONで持つ） */
-export type UndoEntry = { i: number; x: string; f: string; t: string }[];
+/** 元に戻す履歴の1操作（変わった文ごとに、文の番号・英文と、変更前・変更後のブロック列をJSONで持つ） */
+export type UndoEntry = { index: number; text: string; before: string; after: string }[];
 
 /** タイマーの番号（ブラウザでは数値。テストの型チェックでは Node.js の型になるため、setTimeout の戻り値の型で表す） */
 export type Timer = ReturnType<typeof setTimeout>;
@@ -149,49 +165,55 @@ export type Timer = ReturnType<typeof setTimeout>;
 export interface Press {
   el: HTMLElement;
   /** 文の番号 */
-  s: number;
+  sentence: number;
   /** ブロックの番号 */
-  k: number;
+  block: number;
   /** 押した位置 */
-  x: number;
-  y: number;
-  id: number;
-  drag: boolean;
-  mouse: boolean;
+  startX: number;
+  startY: number;
+  /** 押した指（またはマウス）の番号 */
+  pointerId: number;
+  /** ドラッグ中（長押し、またはマウスで動かした） */
+  dragging: boolean;
+  /** マウスで押した（タッチではない） */
+  isMouse: boolean;
   /** 押した単語 */
-  w: HTMLElement | null;
+  word: HTMLElement | null;
   /** 左右の移動（-1:下へ、1:インデント） */
-  dir: number;
+  direction: number;
   /** 直前のブロックに重ねている（再結合） */
-  mg: boolean;
+  merging: boolean;
   /** 長押しのタイマー */
-  tm?: Timer;
+  timer?: Timer;
 }
 
-/** 取り込みの1行 */
+/** 取り込みの1行（そのまま makeSentence に渡せる形） */
 export interface PlanRow {
+  /** 英文 */
   t: string;
   id: string;
+  /** 表示用の列の値 */
   x: string[];
   /** 同じ文が今の本にあれば、その文 */
-  o?: Sentence;
+  old?: Sentence;
 }
 
 /** 取り込みで反映を待つ内容 */
 export interface Plan {
-  N: PlanRow[];
+  rows: PlanRow[];
+  /** 反映後の取り込みの設定 */
   cfg: Cfg;
   /** 新しいリーディングリストの取り込みか */
-  newm: boolean;
+  isNew: boolean;
   /** 読み込んだときに開いていた本 */
   book: string | null;
   /** 読み込んだときの取り込み時刻 */
-  lu: number;
+  importedAt: number;
 }
 
 /** Driveファイルの取得口 */
 export interface Collection {
-  doc: (name: string) => DDoc;
+  doc: (name: string) => DriveDoc;
 }
 
 /** Googleのログイン部品の結果 */

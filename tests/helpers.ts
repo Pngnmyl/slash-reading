@@ -132,7 +132,11 @@ export class FakeDrive {
     }
     if (f && m === 'GET')
       return url.searchParams.get('alt') === 'media'
-        ? route.fulfill({ status: 200, headers: { ...CORS, 'content-type': 'application/json' }, body: f.content ?? 'null' })
+        ? route.fulfill({
+            status: 200,
+            headers: { ...CORS, 'content-type': 'application/json' },
+            body: f.content ?? 'null',
+          })
         : json(route, { version: String(f.ver) });
     return json(route, {}, 404);
   }
@@ -227,9 +231,9 @@ export class App {
    * f はページの中で動くので、外の変数は使えない（必要な値は a で渡す）
    */
   run<R, A = undefined>(f: (S: SLR, a: A) => R, a?: A): Promise<Awaited<R>> {
-    return this.page.evaluate(`(${f.toString()})(window.SLR, ${a === undefined ? 'undefined' : JSON.stringify(a)})`) as Promise<
-      Awaited<R>
-    >;
+    return this.page.evaluate(
+      `(${f.toString()})(window.SLR, ${a === undefined ? 'undefined' : JSON.stringify(a)})`,
+    ) as Promise<Awaited<R>>;
   }
 
   async goto() {
@@ -260,7 +264,7 @@ export class App {
   }
   /** 開いている本のID */
   bookId() {
-    return this.run(S => S.st.CUR);
+    return this.run(S => S.st.curBook);
   }
 
   // ---- 取り込み ----
@@ -288,8 +292,8 @@ export class App {
   /** 文の状態（英文、ブロック、展開）。その文がまだなければ null */
   state(i: number) {
     return this.run((S, i) => {
-      const x = S.st.S[i];
-      return x ? { t: x.t, b: x.b.map(b => [b.s, b.e, b.d]), open: x.open } : null;
+      const x = S.st.sentences[i];
+      return x ? { t: x.text, b: x.blocks.map(b => [b.s, b.e, b.d]), open: x.open } : null;
     }, i);
   }
   /** ブロックを [開始, 終了, 深さ] の並びで返す（その文がまだなければ空） */
@@ -359,11 +363,11 @@ export class App {
   /** ログインして同期を始め、一覧（と開いている本）の最初の読み込みを待つ */
   async startSync() {
     await this.pressSync();
-    await expect.poll(() => this.run(S => S.st.IREADY && (!S.st.CUR || S.st.READY))).toBe(true);
+    await expect.poll(() => this.run(S => S.st.itemsReady && (!S.st.curBook || S.st.bookReady))).toBe(true);
   }
   /** ほかの端末の変更を取りに行く（ふだんは20秒ごと、または画面を開き直したときに、自動で行うもの） */
   async poll() {
-    await this.run(S => S.fn.POLL.slice().forEach(f => f()));
+    await this.run(S => S.fn.pollers.slice().forEach(f => f()));
   }
   /** 同期の表示（「同期済み」など） */
   syncText() {

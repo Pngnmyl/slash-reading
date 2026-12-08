@@ -1,69 +1,82 @@
-// 「戻る」操作：画面を開くたびに履歴へ記録し、「戻る」でいちばん上の画面を閉じる
-import { resetIm } from './importer.js';
-import { ent, par, renderTop, showTop } from './library.js';
-import { ST } from './state.js';
+// 「戻る」操作（スマホの戻るボタン、ブラウザの戻る）：画面を開くたびに履歴へ記録し、「戻る」でいちばん上の画面を閉じる。
+// ボタンで閉じた画面の履歴は残るので、「戻る」のときに、すでに閉じている分は飛ばして次を閉じる
+import { resetImport } from './importer.js';
+import { findItem, parentOf, renderList, showList } from './library.js';
+import { ROOT, ST } from './state.js';
 import { $ } from './util.js';
+
 /** 履歴に記録する画面：取り込み画面、設定、本、フォルダ */
 export type Layer = 'im' | 'pn' | 'book' | 'f';
-// 記録するのは、本・取り込み画面・設定・フォルダ。ボタンで閉じた画面の履歴は残るので、「戻る」のときに、すでに閉じている分は飛ばして次を閉じる
-// RUN：ページを読み込んだ回ごとの印。再読み込みの前に記録した履歴は、この印が違うので見分けて飛ばす
-export const HS: Layer[] = [],
-  RUN = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-export function hpush(n: Layer) {
-  HS.push(n);
+/** 開いた順の画面（閉じたものも、「戻る」で飛ばすまでは残っている） */
+export const openLayers: Layer[] = [];
+/** ページを読み込んだ回ごとの印。再読み込みの前に記録した履歴は、この印が違うので見分けて飛ばす */
+export const RUN_ID = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+
+export function pushLayer(layer: Layer) {
+  openLayers.push(layer);
   try {
-    history.pushState({ slr: HS.length, run: RUN }, '');
+    history.pushState({ slr: openLayers.length, run: RUN_ID }, '');
   } catch (e) {}
 }
-export function isOpen(n: Layer): boolean {
-  return n === 'im'
-    ? !$('#im').hidden
-    : n === 'pn'
-      ? !$('#pn').hidden
-      : n === 'book'
-        ? !!ST.CUR
-        : n === 'f'
-          ? ST.CURF !== 'root'
-          : false;
-}
-export function closeLayer(n: Layer) {
-  if (n === 'im') {
-    $('#im').hidden = true;
-    resetIm();
-  } else if (n === 'pn') {
-    $('#pn').hidden = true;
-    $('#st').setAttribute('aria-expanded', 'false');
-  } else if (n === 'book') showTop();
-  else if (n === 'f') {
-    const c = ent(ST.CURF);
-    ST.CURF = c ? par(c) : 'root';
-    ST.SORTM = false;
-    ST.RN = null;
-    ST.MV = null;
-    renderTop();
+export function isLayerOpen(layer: Layer): boolean {
+  switch (layer) {
+    case 'im':
+      return !$('#im').hidden;
+    case 'pn':
+      return !$('#pn').hidden;
+    case 'book':
+      return !!ST.curBook;
+    case 'f':
+      return ST.curFolder !== ROOT;
   }
 }
-// 画面の操作の受け付けなど（main.js から1回だけ呼ぶ）
+export function closeLayer(layer: Layer) {
+  switch (layer) {
+    case 'im':
+      $('#im').hidden = true;
+      resetImport();
+      break;
+    case 'pn':
+      $('#pn').hidden = true;
+      $('#st').setAttribute('aria-expanded', 'false');
+      break;
+    case 'book':
+      showList();
+      break;
+    case 'f': {
+      const folder = findItem(ST.curFolder);
+      ST.curFolder = folder ? parentOf(folder) : ROOT;
+      ST.sorting = false;
+      ST.renaming = null;
+      ST.moving = null;
+      renderList();
+      break;
+    }
+  }
+}
+/** 「戻る」が押されたとき：戻った先より上に記録した画面を閉じる（すでに閉じていれば、さらに1つ戻る） */
+function onPopState(e: PopStateEvent) {
+  const state = e.state;
+  if (!state || state.run !== RUN_ID) {
+    history.back(); // 再読み込みの前の履歴は飛ばす
+    return;
+  }
+  const depth = state.slr || 0;
+  if (depth >= openLayers.length) return;
+  let closed = false;
+  while (openLayers.length > depth) {
+    const layer = openLayers.pop()!;
+    if (isLayerOpen(layer)) {
+      closeLayer(layer);
+      closed = true;
+    }
+  }
+  if (!closed && openLayers.length) history.back();
+}
+// 画面の操作の受け付け（main.js から1回だけ呼ぶ）
 export function init() {
-  addEventListener('popstate', e => {
-    const st = e.state;
-    if (!st || st.run !== RUN) {
-      history.back();
-      return;
-    }
-    const d = st.slr || 0;
-    if (d >= HS.length) return;
-    let done = false;
-    while (HS.length > d) {
-      const n = HS.pop() as Layer;
-      if (isOpen(n)) {
-        closeLayer(n);
-        done = true;
-      }
-    }
-    if (!done && HS.length) history.back();
-  });
+  addEventListener('popstate', onPopState);
   try {
-    history.replaceState({ slr: 0, run: RUN }, '');
+    history.replaceState({ slr: 0, run: RUN_ID }, '');
   } catch (e) {}
 }

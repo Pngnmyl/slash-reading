@@ -1,241 +1,360 @@
-// 共有の状態（ST）と、リーディングリストの保存・読み込み、ブロック列の検証
-import { syncUI } from './reader.js';
+// 共有の状態（ST）と、本の保存・読み込み、ブロック列の検証、画面の設定
+import { updateFindUi } from './reader.js';
 import { $ } from './util.js';
-import type { Block, Cfg, Collection, Entry, Plan, Press, SavedBook, Sentence, SentenceSource, SheetSrc, Timer, TokenResponse, UndoEntry } from './types.js';
-import type { DDoc } from './sync.js';
+import type {
+  Block,
+  Cfg,
+  Collection,
+  Entry,
+  Plan,
+  Press,
+  SavedBook,
+  SavedSentence,
+  Sentence,
+  SentenceSource,
+  SheetSrc,
+  Timer,
+  TokenResponse,
+  UndoEntry,
+} from './types.js';
+import type { DriveDoc } from './sync.js';
 
-/** 共有の状態の型（各項目の意味は、下の ST の説明を参照） */
+// ---- この端末の保存場所（localStorage のキー）。変えると、保存済みのデータが読めなくなる ----
+
+/** リーディングリスト一覧 */
+export const ITEMS_KEY = 'slr-idx';
+/** 本1冊ぶんのデータ */
+export const bookKey = (id: string) => 'slr-b-' + id;
+/** 同期を使っていたかどうか */
+export const SYNC_KEY = 'slr-sync';
+/** 一覧のいちばん上の階層（ルート）のID */
+export const ROOT = 'root';
+
+/** 共有の状態：画面や同期のあいだで読み書きする値。参照は ST.名前 */
 export interface State {
-  CUR: string | null;
-  IDX: Entry[];
-  S: Sentence[];
-  LU: number;
-  LS: number;
-  LT: number;
-  CFG: Cfg;
-  SB: boolean;
-  SI: boolean;
-  U: UndoEntry[];
-  R: UndoEntry[];
-  P: Press | null;
-  AC: AudioContext | undefined;
-  NT: Timer | 0;
-  IR: number;
-  RAW: string[][];
-  PL: Plan | null;
-  FF: boolean;
-  HT: boolean;
-  IMG: number;
-  REF: DDoc | null;
-  READY: boolean;
-  LAST: string;
-  pend: Timer | null;
-  GONE: boolean;
-  AUTO: string;
-  SORTM: boolean;
-  RN: string | null;
-  CURF: string;
-  MV: string | null;
-  NEWM: boolean;
-  COL: Collection | null;
-  IREF: DDoc | null;
-  IREADY: boolean;
-  IL: string;
-  UNSUB: (() => void) | null;
-  TN: Timer | 0;
-  TK: string | null;
-  TKX: number;
-  TC: GisTokenClient | null;
-  TCB: ((r: TokenResponse) => void) | null;
-  TNG: ((e: Error) => void) | null;
-  SRC: SheetSrc | null;
-  GSID: string;
-  GSN: string;
-  GP: Promise<string> | null;
-  GTO: number;
-  SYNCON: boolean;
-  RENEWING: boolean;
-  NOASK: number;
-  WANT: boolean;
-  WAS: string | null;
+  // ---- 開いている本 ----
+  /** 開いている本のID（一覧のときは null） */
+  curBook: string | null;
+  /** 開いている本の文 */
+  sentences: Sentence[];
+  /** 取り込みの設定（英文の列、表示する列とその見出し、元のシート） */
+  cfg: Cfg;
+  /** 取り込んだ時刻（端末間では、新しい取り込みを優先する） */
+  importedAt: number;
+  /** 最後に展開した文の番号 */
+  lastSentence: number;
+  /** 最後に展開した時刻（0 ならまだない） */
+  lastSentenceAt: number;
+  /** 元に戻す履歴 */
+  undoStack: UndoEntry[];
+  /** やり直す履歴 */
+  redoStack: UndoEntry[];
+  /** 押している・ドラッグ中のブロック */
+  press: Press | null;
+  /** 効果音の再生部品（初めて鳴らすときに作る） */
+  audio: AudioContext | undefined;
+  /** 案内を消すタイマー */
+  noteTimer: Timer | 0;
+  /** インデント幅を変えたあとの、描き直しの予約 */
+  indentFrame: number;
+  /** 本の保存に失敗している */
+  bookSaveFailed: boolean;
+
+  // ---- 一覧 ----
+  /** リーディングリスト一覧（本とフォルダ。削除したものも、削除の印を付けて残す） */
+  items: Entry[];
+  /** 一覧で開いているフォルダ */
+  curFolder: string;
+  /** 手動で並び替え中 */
+  sorting: boolean;
+  /** 名前を変更中の項目のID */
+  renaming: string | null;
+  /** 移動先を選んでいる項目のID */
+  moving: string | null;
+  /** 一覧の案内を消すタイマー */
+  topNoteTimer: Timer | 0;
+  /** 一覧の保存に失敗している */
+  itemsSaveFailed: boolean;
+
+  // ---- 取り込み ----
+  /** 新しいリーディングリストの取り込み中（false なら、開いている本の取り込み直し） */
+  importingNew: boolean;
+  /** 読み取った表 */
+  importRows: string[][];
+  /** 反映を待つ内容（「読み込み」を押したあと） */
+  importPlan: Plan | null;
+  /** ファイルから読んだ（カンマ区切りかどうかの判定に使う） */
+  importFromFile: boolean;
+  /** 「1行目は見出し」を利用者が操作した（自動の判定より優先する） */
+  headerTouched: boolean;
+  /** 取り込み画面を片付けた回数（片付ける前に始まった読み込みの結果を、見分けて捨てる） */
+  importGen: number;
+  /** 名前の欄に自動で入れた名前（利用者が入力した名前は上書きしない） */
+  autoName: string;
+  /** 読み込んだスプレッドシートとシート */
+  sheetSrc: SheetSrc | null;
+  /** 選んでいるスプレッドシートのID */
+  sheetId: string;
+  /** 選んでいるスプレッドシートの名前 */
+  sheetTitle: string;
+
+  // ---- Googleのログイン ----
+  /** アクセストークン（メモリ上だけ。保存しない） */
+  token: string | null;
+  /** トークンの期限（時刻） */
+  tokenExpiry: number;
+  /** Googleのログイン部品 */
+  tokenClient: GisTokenClient | null;
+  /** ログインの完了を受け取る */
+  onToken: ((r: TokenResponse) => void) | null;
+  /** ログインの失敗を受け取る */
+  onTokenError: ((e: Error) => void) | null;
+  /** 処理中のログイン要求（同時に何度も窓を開かないように） */
+  tokenRequest: Promise<string> | null;
+  /** ログインの応答を待つ上限（ミリ秒） */
+  loginTimeout: number;
+
+  // ---- 同期 ----
+  /** 同期を使っている */
+  syncOn: boolean;
+  /** 前回、同期を使っていた（保存されていた値） */
+  syncWasOn: string | null;
+  /** 同期ボタンが押されたが、まだ始められていない（ログインを待っている） */
+  syncWanted: boolean;
+  /** 自動の再ログイン中 */
+  renewing: boolean;
+  /** この時刻までは、自動ではログイン窓を開かない（窓を閉じられたあと） */
+  noAutoLoginUntil: number;
+  /** Driveのファイルの取得口（同期を始めると作る） */
+  drive: Collection | null;
+  /** 開いている本のDriveファイル */
+  bookDoc: DriveDoc | null;
+  /** 開いている本の、最初の読み込みが済んだ */
+  bookReady: boolean;
+  /** 最後に送った本の内容（同じ内容は送らない） */
+  bookSent: string;
+  /** 本を送るまでの待ちのタイマー */
+  pushTimer: Timer | null;
+  /** 一覧のDriveファイル */
+  itemsDoc: DriveDoc | null;
+  /** 一覧の、最初の読み込みが済んだ */
+  itemsReady: boolean;
+  /** 最後に送った一覧（同じ内容は送らない） */
+  itemsSent: string;
+  /** 開いている本の見張りをやめる */
+  unwatchBook: (() => void) | null;
+  /** 削除済みの本のDriveファイルの片付けを、この回の起動で済ませた */
+  cleanedUp: boolean;
 }
-// 共有の状態：画面や同期のあいだで書き換える値。参照は ST.名前
+const emptyCfg = (): Cfg => ({ en: 0, id: -1, disp: [], head: [] });
 export const ST: State = {
-  CUR: null, // 開いている本のID（一覧のときは null）
-  IDX: [], // リーディングリスト一覧（本とフォルダ）
-  S: [], // 開いている本の文の配列
-  LU: 0, // 取り込んだ時刻（新しい取り込みが優先）
-  LS: 0, // 最後に展開した文の番号
-  LT: 0, // 最後に展開した時刻
-  CFG: { en: 0, id: -1, disp: [], head: [] }, // 取り込みの設定（英文の列、表示する列、見出し、元のシート）
-  SB: false, // 本の保存に失敗している
-  SI: false, // 一覧の保存に失敗している
-  U: [], // 元に戻す履歴
-  R: [], // やり直す履歴
-  P: null, // 押している・ドラッグ中のブロック
-  AC: undefined, // 効果音の再生部品
-  NT: 0, // 案内を消すタイマー
-  IR: 0, // インデント変更の描き直し待ち
-  RAW: [], // 取り込み：読み取った表
-  PL: null, // 取り込み：反映を待つ内容
-  FF: false, // 取り込み：ファイルから読んだ
-  HT: false, // 取り込み：見出しを利用者が操作した
-  IMG: 0, // 取り込み画面を片付けた回数
-  REF: null, // 同期：開いている本のDriveファイル
-  READY: false, // 同期：最初の読み込みが済んだ
-  LAST: '', // 同期：最後に送った内容
-  pend: null, // 同期：送信待ちのタイマー
-  GONE: false, // 削除済みの本のDriveファイルを片付けた
-  AUTO: '', // 名前欄の自動入力の値
-  SORTM: false, // 手動並び替え中
-  RN: null, // 名前変更中のID
-  CURF: 'root', // 一覧で開いているフォルダ
-  MV: null, // 移動先を選択中のID
-  NEWM: false, // 新しいリーディングリストの取り込み中
-  COL: null, // 同期：Driveファイルの取得口
-  IREF: null, // 同期：一覧のDriveファイル
-  IREADY: false, // 同期：一覧の最初の読み込みが済んだ
-  IL: '', // 同期：最後に送った一覧
-  UNSUB: null, // 同期：本の見張りの解除
-  TN: 0, // 一覧の案内を消すタイマー
-  TK: null, // Googleのアクセストークン（メモリ上だけ）
-  TKX: 0, // トークンの期限
-  TC: null, // ログイン部品
-  TCB: null, // ログイン完了の受け取り
-  TNG: null, // ログイン失敗の受け取り
-  SRC: null, // 読み込んだスプレッドシート
-  GSID: '', // 選択中のスプレッドシートID
-  GSN: '', // 選択中のスプレッドシート名
-  GP: null, // 処理中のログイン要求
-  GTO: 180000, // ログインの待ち時間の上限（ミリ秒）
-  SYNCON: false, // 同期を使っている
-  RENEWING: false, // 自動の再ログイン中
-  NOASK: 0, // この時刻まで自動ではログイン窓を開かない
-  WANT: false, // 同期ボタンが押され、まだ始められていない
-  WAS: null, // 前回、同期を使っていた
+  curBook: null,
+  sentences: [],
+  cfg: emptyCfg(),
+  importedAt: 0,
+  lastSentence: 0,
+  lastSentenceAt: 0,
+  undoStack: [],
+  redoStack: [],
+  press: null,
+  audio: undefined,
+  noteTimer: 0,
+  indentFrame: 0,
+  bookSaveFailed: false,
+  items: [],
+  curFolder: ROOT,
+  sorting: false,
+  renaming: null,
+  moving: null,
+  topNoteTimer: 0,
+  itemsSaveFailed: false,
+  importingNew: false,
+  importRows: [],
+  importPlan: null,
+  importFromFile: false,
+  headerTouched: false,
+  importGen: 0,
+  autoName: '',
+  sheetSrc: null,
+  sheetId: '',
+  sheetTitle: '',
+  token: null,
+  tokenExpiry: 0,
+  tokenClient: null,
+  onToken: null,
+  onTokenError: null,
+  tokenRequest: null,
+  loginTimeout: 180000,
+  syncOn: false,
+  syncWasOn: null,
+  syncWanted: false,
+  renewing: false,
+  noAutoLoginUntil: 0,
+  drive: null,
+  bookDoc: null,
+  bookReady: false,
+  bookSent: '',
+  pushTimer: null,
+  itemsDoc: null,
+  itemsReady: false,
+  itemsSent: '',
+  unwatchBook: null,
+  cleanedUp: false,
 };
-export const T = [
+
+// ---- 文とブロック ----
+
+/** 文を作る（英文の空白はそろえる。ブロックは文全体で1つ） */
+export function makeSentence(r: SentenceSource): Sentence {
+  const words = String(r.t).trim().split(/\s+/);
+  return {
+    words,
+    blocks: [{ s: 0, e: words.length, d: 0 }],
+    open: false,
+    text: words.join(' '),
+    id: r.id || '',
+    columns: r.x || [],
+    blocksAt: r.u || 0,
+    openAt: r.v || 0,
+  };
+}
+/** 深さを、先頭は0、それ以降は直前のブロックより1段深いところまでに直す */
+export function limitDepths(blocks: Block[]) {
+  blocks[0].d = 0;
+  for (let i = 1; i < blocks.length; i++) blocks[i].d = Math.min(blocks[i].d, blocks[i - 1].d + 1);
+}
+/**
+ * 保存データ・同期データのブロック列を確かめる：先頭から隙間なく並び、最後の単語まで届き、深さは0以上の整数。
+ * 壊れていたら、文全体で1つのブロックに戻す。wordCount は文の単語の数
+ */
+export function validBlocks(blocks: unknown, wordCount: number): Block[] {
+  const whole = [{ s: 0, e: wordCount, d: 0 }];
+  if (!Array.isArray(blocks) || !blocks.length) return whole;
+  let next = 0;
+  for (const b of blocks) {
+    const ok =
+      b &&
+      Number.isInteger(b.s) &&
+      Number.isInteger(b.e) &&
+      Number.isInteger(b.d) &&
+      b.s === next &&
+      b.e > b.s &&
+      b.d >= 0;
+    if (!ok) return whole;
+    next = b.e;
+  }
+  if (next !== wordCount) return whole;
+  const copy = blocks.map(b => ({ s: b.s, e: b.e, d: b.d }));
+  limitDepths(copy);
+  return copy;
+}
+
+// ---- 本の保存と読み込み ----
+
+/** この端末への保存に失敗していれば知らせる（直れば元の表示に戻す） */
+export function showSaveFailure() {
+  const failed = ST.bookSaveFailed || ST.itemsSaveFailed,
+    message = failed
+      ? 'この端末への保存に失敗しました（保存容量がいっぱいかもしれません）。変更が残らない恐れがあります。'
+      : '';
+  $('#tms').textContent = message;
+  if (failed) $('#ms').textContent = message;
+  else updateFindUi();
+}
+export function markSaveFailed(what: 'items' | 'book') {
+  if (what === 'items') ST.itemsSaveFailed = true;
+  else ST.bookSaveFailed = true;
+  showSaveFailure();
+}
+/** 開いている本を、この端末に保存する */
+export function saveBook() {
+  try {
+    if (ST.curBook) {
+      const saved: SavedBook = {
+        CFG: ST.cfg,
+        LU: ST.importedAt,
+        LS: ST.lastSentence,
+        LT: ST.lastSentenceAt,
+        S: ST.sentences.map(
+          (x): SavedSentence => ({
+            t: x.text,
+            id: x.id,
+            x: x.columns,
+            b: x.blocks,
+            u: x.blocksAt,
+            v: x.openAt,
+            open: x.open,
+          }),
+        ),
+      };
+      localStorage.setItem(bookKey(ST.curBook), JSON.stringify(saved));
+    }
+    if (ST.bookSaveFailed) {
+      ST.bookSaveFailed = false;
+      showSaveFailure();
+    }
+  } catch (e) {
+    markSaveFailed('book');
+  }
+}
+/** 本を、この端末の保存データから読み込む（なければ空の本）。読めたら true */
+export function loadBook(id: string): boolean {
+  ST.sentences = [];
+  ST.cfg = emptyCfg();
+  ST.importedAt = 0;
+  ST.lastSentence = 0;
+  ST.lastSentenceAt = 0;
+  try {
+    const saved: SavedBook | null = JSON.parse(localStorage.getItem(bookKey(id)) ?? 'null');
+    if (!saved?.S) return false;
+    ST.cfg = saved.CFG || ST.cfg;
+    ST.importedAt = saved.LU || 0;
+    ST.lastSentence = saved.LS || 0;
+    ST.lastSentenceAt = saved.LT || 0;
+    ST.sentences = saved.S.map(r => {
+      const s = makeSentence(r);
+      s.blocks = validBlocks(r.b, s.words.length);
+      s.open = !!r.open;
+      return s;
+    });
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+// ---- サンプル（初めて開いたときの本） ----
+
+export const SAMPLE_EN = [
   'I think that he will come to the party tomorrow if the weather is fine.',
   'The book that I borrowed from the library last week turned out to be much more interesting than I had expected.',
   'She said she would call me as soon as she arrived at the station.',
 ];
-export function mk(r: SentenceSource): Sentence {
-  const w = String(r.t).trim().split(/\s+/);
-  return {
-    w,
-    b: [{ s: 0, e: w.length, d: 0 }],
-    open: false,
-    t: w.join(' '),
-    id: r.id || '',
-    x: r.x || [],
-    u: r.u || 0,
-    v: r.v || 0,
-  };
-}
-export function showSF() {
-  const bad = ST.SB || ST.SI,
-    m = bad
-      ? 'この端末への保存に失敗しました（保存容量がいっぱいかもしれません）。変更が残らない恐れがあります。'
-      : '',
-    a = $('#ms'),
-    t = $('#tms');
-  if (t) t.textContent = m;
-  if (bad) {
-    if (a) a.textContent = m;
-  } else syncUI();
-}
-export function saveFail(k: 'i' | 'b') {
-  if (k === 'i') ST.SI = true;
-  else ST.SB = true;
-  showSF();
-}
-export function save() {
-  try {
-    if (ST.CUR)
-      localStorage.setItem(
-        'slr-b-' + ST.CUR,
-        JSON.stringify({
-          CFG: ST.CFG,
-          LU: ST.LU,
-          LS: ST.LS,
-          LT: ST.LT,
-          S: ST.S.map(x => ({ t: x.t, id: x.id, x: x.x, b: x.b, u: x.u, v: x.v, open: x.open })),
-        }),
-      );
-    if (ST.SB) {
-      ST.SB = false;
-      showSF();
-    }
-  } catch (e) {
-    saveFail('b');
-  }
-}
-// ブロック列の検証：先頭から隙間なく並び、深さは整数。壊れていたら1ブロックに戻す
-export function vb(b: unknown, n: number): Block[] {
-  if (!Array.isArray(b) || !b.length) return [{ s: 0, e: n, d: 0 }];
-  let p = 0;
-  for (const x of b) {
-    if (
-      !x ||
-      !Number.isInteger(x.s) ||
-      !Number.isInteger(x.e) ||
-      !Number.isInteger(x.d) ||
-      x.s !== p ||
-      x.e <= x.s ||
-      x.d < 0
-    )
-      return [{ s: 0, e: n, d: 0 }];
-    p = x.e;
-  }
-  if (p !== n) return [{ s: 0, e: n, d: 0 }];
-  const c = b.map(x => ({ s: x.s, e: x.e, d: x.d }));
-  norm(c);
-  return c;
-}
-export function loadBook(id: string): boolean {
-  ST.S = [];
-  ST.CFG = { en: 0, id: -1, disp: [], head: [] };
-  ST.LU = 0;
-  ST.LS = 0;
-  ST.LT = 0;
-  try {
-    const j: SavedBook | null = JSON.parse(localStorage.getItem('slr-b-' + id) ?? 'null');
-    if (j && j.S) {
-      ST.CFG = j.CFG || ST.CFG;
-      ST.LU = j.LU || 0;
-      ST.LS = j.LS || 0;
-      ST.LT = j.LT || 0;
-      ST.S = j.S.map(r => {
-        const s = mk(r);
-        s.b = vb(r.b, s.w.length);
-        s.open = !!r.open;
-        return s;
-      });
-      return true;
-    }
-  } catch (e) {}
-  return false;
-}
-export const JA = [
+export const SAMPLE_JA = [
   '彼は、天気がよければ明日パーティーに来ると思います。',
   '図書館から先週借りた本は、思っていたよりずっとおもしろいことがわかった。',
   '彼女は、駅に着いたらすぐに私に電話すると言った。',
 ];
-export function sampleS() {
-  ST.S = T.map((t, i) => mk({ t, x: [JA[i]] }));
-  ST.CFG = { en: 0, id: -1, disp: [0], head: ['和訳'] };
-  ST.LU = 0;
-  ST.LS = 0;
-  ST.LT = 0;
+export function loadSample() {
+  ST.sentences = SAMPLE_EN.map((t, i) => makeSentence({ t, x: [SAMPLE_JA[i]] }));
+  ST.cfg = { en: 0, id: -1, disp: [0], head: ['和訳'] };
+  ST.importedAt = 0;
+  ST.lastSentence = 0;
+  ST.lastSentenceAt = 0;
 }
-/** 設定（効果音、分割の効果、インデント幅、文字サイズ）と、検索モード */
-export const O: { snd: boolean; fx: boolean; ind: number; fs?: number; find: boolean } = {
-  snd: true,
-  fx: true,
-  ind: 24,
-  find: false,
+
+// ---- 画面の設定 ----
+
+/** 画面の設定（この端末だけ）と、検索モード */
+export const settings = {
+  /** 分割したときに効果音を鳴らす */
+  sound: true,
+  /** 分割したときに切れ目の効果を見せる */
+  effect: true,
+  /** インデント1段の幅（px） */
+  indent: 24,
+  /** 文字の大きさ（px） */
+  fontSize: 18,
+  /** 検索モード（単語をタップすると辞書を開く） */
+  findMode: false,
 };
-export function norm(b: Block[]) {
-  b[0].d = 0;
-  for (let i = 1; i < b.length; i++) b[i].d = Math.min(b[i].d, b[i - 1].d + 1);
-}

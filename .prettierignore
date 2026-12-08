@@ -1,0 +1,6 @@
+js/
+node_modules/
+test-results/
+playwright-report/
+package-lock.json
+*.png

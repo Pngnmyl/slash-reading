@@ -1,4 +1,4 @@
-// 起動：各モジュールの操作の受け付けを登録し、保存済みの一覧を表示して、同期を再開する
+// 起動：各モジュールの操作の受け付けを登録し、保存済みの一覧を表示して、前回使っていた同期を再開する
 import * as util from './util.js';
 import * as state from './state.js';
 import * as reader from './reader.js';
@@ -7,9 +7,10 @@ import * as library from './library.js';
 import * as google from './google.js';
 import * as sync from './sync.js';
 import * as nav from './history.js';
-import { ST } from './state.js';
+import { NEED_LOGIN } from './google.js';
 import { boot } from './library.js';
-import { setSync, startSync, syncErr, syb } from './sync.js';
+import { ST, SYNC_KEY } from './state.js';
+import { setSyncStatus, startSync, showSyncError, setSyncButtons } from './sync.js';
 
 // 動作確認用：自分のPCで開いたとき（localhost）だけ、内部の状態と関数をテストから見られるようにする。
 // 公開しているページ（github.io）では作らない（ログインのトークンなどを外から読めないようにするため）
@@ -19,17 +20,21 @@ if (['localhost', '127.0.0.1'].includes(location.hostname))
 // 画面の操作の受け付けを登録する
 for (const m of [reader, importer, sync, library, nav]) m.init();
 
-// 起動
-setSync('この端末のみ');
+// 一覧を表示する
+setSyncStatus('この端末のみ');
 boot();
+
+// 前回同期を使っていたら、同期を再開する。ログイン窓は勝手に開けないので、画面を押してもらうよう案内する
 try {
-  ST.WAS = localStorage.getItem('slr-sync');
+  ST.syncWasOn = localStorage.getItem(SYNC_KEY);
 } catch (e) {}
-if (ST.WAS === '1') {
-  ST.SYNCON = true;
+if (ST.syncWasOn === '1') {
+  ST.syncOn = true;
   startSync();
-  syncErr({ message: 'NEEDLOGIN' });
-  syb('同期を再開する');
+  showSyncError({ message: NEED_LOGIN });
+  setSyncButtons('同期を再開する');
 }
+
+// オフラインでも開けるようにする
 if ('serviceWorker' in navigator)
   addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));

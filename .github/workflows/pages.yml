@@ -29,8 +29,9 @@ jobs:
       - run: npm ci
       # 型のチェックと変換（型の誤りがあれば、ここで止まり、公開されない）
       - run: npm run build
+      # テストの型チェックと、書式（Prettier）の確認
+      - run: npm run check
       # 自動テスト（1つでも失敗すれば、ここで止まり、公開されない）
-      - run: npx tsc -p tests
       - run: npx playwright install --with-deps chromium
       - run: npx playwright test
       # 公開するファイルだけを集める（ファイルを増やしたときは、ここと sw.js の FILES に追加する）
