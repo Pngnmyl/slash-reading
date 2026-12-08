@@ -481,3 +481,86 @@ test.describe('インデックスの列名', () => {
     await expect(app.sentence(1).locator('.sentence-index')).toHaveCount(0);
   });
 });
+
+test.describe('コピーボタン', () => {
+  /** クリップボードの中身（読むには許可が要るので、テストの中で許可しておく） */
+  const clipboard = (app: import('./helpers').App) => app.page.evaluate(() => navigator.clipboard.readText());
+  test.beforeEach(async ({ app }) => {
+    await app.page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  });
+
+  test('文の左下のボタンで英文をコピーする（展開中・訳の表示中も英文）。文は開かず、分割もしない', async ({ app }) => {
+    await app.openBook(SAMPLE);
+    const text = await app.run(S => S.st.sentences[1].text);
+    const copy = app.sentence(1).locator('.copy-sentence');
+    await expect(copy).toHaveAttribute('aria-label', '英文をコピー');
+    await copy.click();
+    await expect.poll(() => clipboard(app)).toBe(text);
+    await expect(app.page.locator('#book-message')).toHaveText('英文をコピーしました');
+    // 押したことが分かるよう、少しのあいだ ✓ の見た目にして、元に戻す
+    await expect(copy).toHaveClass(/\bcopied\b/);
+    await expect(copy).not.toHaveClass(/\bcopied\b/, { timeout: 4000 });
+    // 押しても文は開かない
+    await expect(app.sentence(1)).not.toHaveClass(/\bopen\b/);
+
+    // 展開して分割した文でも、和訳を表示中でも、コピーするのは英文（スラッシュの位置は入れない）
+    const first = await app.run(S => S.st.sentences[0].text);
+    await app.expand(0);
+    await app.split(0, 3);
+    const before = await app.state(0);
+    await app.page.evaluate(() => navigator.clipboard.writeText(''));
+    await app.sentence(0).locator('.copy-sentence').click();
+    await expect.poll(() => clipboard(app)).toBe(first);
+    expect(await app.state(0)).toEqual(before);
+    await app.sentence(0).locator('.page-button[data-step="1"]').click();
+    await app.page.evaluate(() => navigator.clipboard.writeText(''));
+    await app.sentence(0).locator('.copy-sentence').click();
+    await expect.poll(() => clipboard(app)).toBe(first);
+  });
+
+  test('左下に置き、本文に重ならない（折りたたみ・展開・訳の表示中）', async ({ app }) => {
+    await app.openBook(SAMPLE);
+    await app.expand(1);
+    await app.sentence(1).locator('.page-button[data-step="1"]').click();
+    await app.expand(2);
+    for (const i of [0, 1, 2]) {
+      const [sentence, body, toggle, copy] = await Promise.all(
+        ['', '.sentence-body', '.toggle', '.copy-sentence'].map(async part => {
+          const box = await (part ? app.sentence(i).locator(part) : app.sentence(i)).boundingBox();
+          return box!;
+        }),
+      );
+      // 左端：⊕⊖ の真下にそろう
+      expect(Math.abs(copy.x + copy.width / 2 - (toggle.x + toggle.width / 2))).toBeLessThan(1);
+      expect(copy.x - sentence.x).toBeLessThan(10);
+      // 下端：文の下の余白に収まり、本文より下
+      expect(sentence.y + sentence.height - (copy.y + copy.height)).toBeLessThan(8);
+      expect(copy.y).toBeGreaterThanOrEqual(body.y + body.height);
+      // 小さいボタン
+      expect(copy.width).toBeLessThanOrEqual(24);
+    }
+  });
+
+  test('クリップボードの機能が使えなければ、選択してコピーする方法で試す。それもだめなら知らせる', async ({ app }) => {
+    await app.openBook(SAMPLE);
+    const text = await app.run(S => S.st.sentences[2].text);
+    // クリップボードの機能が断る（許可のない環境・古いブラウザの代わり）
+    await app.page.evaluate(() => {
+      navigator.clipboard.writeText = () => Promise.reject(new Error('denied'));
+    });
+    const copy = app.sentence(2).locator('.copy-sentence');
+    await copy.click();
+    await expect.poll(() => clipboard(app)).toBe(text);
+    await expect(app.page.locator('#book-message')).toHaveText('英文をコピーしました');
+    // コピーに使った入力欄は残さず、フォーカスもボタンに戻す
+    await expect(app.page.locator('.copy-buffer')).toHaveCount(0);
+    await expect(copy).toBeFocused();
+    // 選択してコピーする方法も失敗したとき
+    await app.page.evaluate(() => {
+      document.execCommand = () => false;
+    });
+    await copy.click();
+    await expect(app.page.locator('#book-message')).toHaveText('コピーできませんでした');
+    await expect(copy).not.toHaveClass(/\bcopied\b/);
+  });
+});

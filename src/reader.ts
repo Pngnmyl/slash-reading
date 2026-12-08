@@ -28,6 +28,15 @@ const CUT_SOUND_VOLUME = 0.5,
   PAGE_SOUND_VOLUME = 0.42;
 /** 案内の文を消すまでの時間（ミリ秒） */
 const NOTE_MS = 4000;
+/** コピーボタンを「済み」の見た目（✓）にしておく時間（ミリ秒） */
+const COPIED_MARK_MS = 1500;
+/**
+ * コピーボタンの絵（2枚重なった紙）。文字の記号（⧉ など）は端末によって表示できないことがあるので、図で描く。
+ * 色は文字の色（currentColor）に合わせ、読み上げはボタンの aria-label を使う
+ */
+const COPY_ICON =
+  '<svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false">' +
+  '<rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M3.5 10.5h-1v-8h8v1"/></svg>';
 /** 端末の設定を保存する場所（localStorage のキー） */
 export const SETTINGS_KEY = 'slr-opt';
 
@@ -154,7 +163,8 @@ const flatHtml = (x: Sentence) =>
   `<p class="flat">${x.words.map((w, j) => (settings.findMode ? wordHtml(w, j) : escapeHtml(w))).join(' ')}</p>`;
 
 /**
- * 1文のHTML：⊕/⊖ のボタン、本文（折りたたみ＝1行の英文、展開＝ブロックの並び、ページめくり中＝列の内容）、ページめくりのボタン。
+ * 1文のHTML：⊕/⊖ のボタン、本文（折りたたみ＝1行の英文、展開＝ブロックの並び、ページめくり中＝列の内容）、ページめくりのボタン、
+ * 左下のコピーボタン。
  * 文字はすべて escapeHtml を通す（取り込んだ表にタグが入っていても、実行されないように）
  */
 export const sentenceHtml = (x: Sentence, i: number) => {
@@ -172,9 +182,13 @@ export const sentenceHtml = (x: Sentence, i: number) => {
   return (
     `<article class="${cls}">${indexHtml(x)}${toggle}${x.page ? pageButton(i, -1) : ''}<div class="sentence-body">${body}</div>` +
     (x.open && x.columns.length ? pageButton(i, 1) : '') +
+    copyButtonHtml(i) +
     '</article>'
   );
 };
+/** 文の左下に置く、英文をコピーするボタン（折りたたみ・展開・ページめくり中のどれでも、コピーするのは英文） */
+const copyButtonHtml = (i: number) =>
+  `<button class="copy-sentence" type="button" data-sentence="${i}" aria-label="英文をコピー" title="英文をコピー">${COPY_ICON}</button>`;
 /** インデックスの列の見出し（古いデータには見出しがないので、1列の「ID」とする） */
 const indexNames = () => ST.cfg.idxHead || (ST.cfg.id >= 0 ? ['ID'] : []);
 /**
@@ -231,6 +245,7 @@ function focusTarget(active: HTMLElement) {
   if (active.classList.contains('toggle')) return '.toggle';
   if (active.classList.contains('page-button')) return `.page-button[data-step="${active.dataset.step}"]`;
   if (active.classList.contains('back-to-english')) return '.page-button[data-step="1"]';
+  if (active.classList.contains('copy-sentence')) return '.copy-sentence';
   return null;
 }
 /** 指定した文だけを描き直す（多数ある場合や、画面と文の数が合わないときは全体を描き直す） */
@@ -592,6 +607,12 @@ function loadSettings() {
  */
 function onListClick(e: MouseEvent) {
   const target = e.target as Element;
+  // コピーボタン：その文の英文をクリップボードへ
+  const copy = target.closest<HTMLButtonElement>('.copy-sentence');
+  if (copy) {
+    copySentence(copy);
+    return;
+  }
   // インデックス：タップで列名を出す・しまう（スマホにはマウスを乗せる操作がないため）
   const index = target.closest('.sentence-index');
   if (index) {
@@ -631,6 +652,46 @@ function onListClick(e: MouseEvent) {
       render();
     }, 0);
   }
+}
+/**
+ * 文字をクリップボードに入れる。ふつうはクリップボードの機能（navigator.clipboard）を使い、
+ * 使えない・断られたとき（古いブラウザ、許可のない環境）は、選択してコピーする昔の方法で試す。どちらもだめなら失敗
+ */
+export async function copyText(text: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return;
+  } catch (e) {}
+  // 画面の外に置いた入力欄の文字を選んでコピーする（コピーしたら、すぐ取り除く。フォーカスも元に戻す）
+  const area = document.createElement('textarea'),
+    active = document.activeElement as HTMLElement | null;
+  area.value = text;
+  area.setAttribute('readonly', ''); // スマホで、キーボードが出ないように
+  area.className = 'copy-buffer';
+  document.body.append(area);
+  area.select();
+  let copied = false;
+  try {
+    copied = document.execCommand('copy');
+  } catch (e) {}
+  area.remove();
+  active?.focus();
+  if (!copied) throw new Error('copy failed');
+}
+/** コピーボタンを押したとき：英文をコピーし、ボタンを少しのあいだ「済み」の見た目にして、画面の下でも知らせる */
+async function copySentence(button: HTMLButtonElement) {
+  const x = ST.sentences[+button.dataset.sentence!];
+  if (!x) return;
+  try {
+    await copyText(x.text);
+  } catch (e) {
+    showNote('コピーできませんでした');
+    return;
+  }
+  showNote('英文をコピーしました');
+  // 描き直しでボタンが作り直されていれば、新しいボタンには印を付けない（すぐ元の見た目に戻るだけなので問題ない）
+  button.classList.add('copied');
+  setTimeout(() => button.classList.remove('copied'), COPIED_MARK_MS);
 }
 /** タップで出したインデックスの列名を、しまう */
 function hideIndexNames() {

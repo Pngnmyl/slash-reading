@@ -79,8 +79,58 @@ h1 {
   position: relative;
   display: flex;
   gap: 10px;
-  padding: 14px 0;
+  padding: 14px 0 30px; /* 下は、左下のコピーボタンの置き場所の分だけ広くする */
   border-top: 1px solid var(--line);
+}
+/* ---- コピーボタン（文の左下に小さく。⊕⊖ の真下にそろえ、文の下の余白に置く） ---- */
+.copy-sentence {
+  position: absolute;
+  left: 7px; /* ⊕⊖（幅36px）の中心にそろえる：(36 - 22) / 2 */
+  bottom: 5px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--card);
+  color: var(--muted);
+  cursor: pointer;
+}
+/* 見た目は小さいまま、指で押せる範囲を周りに広げる */
+.copy-sentence::before {
+  content: "";
+  position: absolute;
+  inset: -8px;
+}
+.copy-icon {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.3;
+}
+/* コピーした直後（copied。JSが少しのあいだ付ける）は、絵の代わりに ✓ を出す */
+.copy-sentence.copied {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.copy-sentence.copied .copy-icon {
+  display: none;
+}
+.copy-sentence.copied::after {
+  content: "✓";
+  font-size: 13px;
+  line-height: 1;
+}
+/* クリップボードの機能が使えないときに、コピーのために一瞬だけ置く入力欄（画面の外に置いて見せない） */
+.copy-buffer {
+  position: fixed;
+  top: 0;
+  left: -9999px;
+  opacity: 0;
 }
 /* ---- インデックス（取り込みで選んだ列の値。文の左上に小さく出す） ---- */
 /* インデックスのある文は、上の余白を広げて、インデックスの置き場所にする */
