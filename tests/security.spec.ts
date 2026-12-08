@@ -23,6 +23,8 @@ test('index.html の CSP：スクリプトは自分とGoogleのログイン部�
     'https://www.googleapis.com',
     'https://sheets.googleapis.com',
   ]);
+  // 画像は自分のファイルと、⊕⊖の画像を表示するための一時的なURL（blob:）だけ
+  expect(d['img-src']).toEqual(["'self'", 'blob:']);
   expect(d['object-src']).toEqual(["'none'"]);
   expect(d['base-uri']).toEqual(["'none'"]);
   expect(d['form-action']).toEqual(["'none'"]);

@@ -1,6 +1,6 @@
 // オフラインでも開けるように、アプリのファイルを保存しておく（サービスワーカー）
 // 保存場所（キャッシュ）の名前。配信するファイルが変わったら番号を上げる（上げると、各端末が新しい版を取り込み直す）
-const V = 'slr-v27';
+const V = 'slr-v28';
 // オフラインで使うために保存するファイル。アプリのファイルを増やしたら、ここにも加える（tests/offline.spec.ts で確かめている）
 const FILES = [
   './',
@@ -15,6 +15,7 @@ const FILES = [
   'js/google.js',
   'js/sync.js',
   'js/history.js',
+  'js/icons.js',
   'manifest.webmanifest',
   'icon.svg',
   'icon-192.png',

@@ -1,6 +1,6 @@
 // 本の画面：描画、分割・ドラッグ・再結合、元に戻す・やり直す、ページめくり、検索モード、効果音、設定
 import { pushLayer } from './history.js';
-import { INDEX_SEPARATOR, settings, ST, limitDepths, saveBook } from './state.js';
+import { INDEX_SEPARATOR, customIcons, settings, ST, limitDepths, saveBook } from './state.js';
 import { schedulePush } from './sync.js';
 import type { Press, Sentence, UndoEntry } from './types.js';
 import { $, listEl, escapeHtml } from './util.js';
@@ -165,7 +165,9 @@ export const sentenceHtml = (x: Sentence, i: number) => {
     (x.open && x.columns.length ? ' has-columns' : '') +
     (ST.lastSentenceAt && i === ST.lastSentence ? ' last-read' : '') +
     (x.id ? ' has-index' : '');
-  const toggle = `<button class="toggle" data-sentence="${i}" aria-label="${x.open ? '折りたたむ' : '展開する'}">${x.open ? '⊖' : '⊕'}</button>`;
+  // ⊕⊖ の代わりの画像があれば、印（icon-open / icon-closed）を付け、CSSで画像を出す（記号は隠し、読み上げは aria-label）
+  const icon = x.open ? (customIcons.open ? ' icon-open' : '') : customIcons.closed ? ' icon-closed' : '';
+  const toggle = `<button class="toggle${icon}" data-sentence="${i}" aria-label="${x.open ? '折りたたむ' : '展開する'}">${x.open ? '⊖' : '⊕'}</button>`;
   const body = x.page ? columnHtml(x) : x.open ? blocksHtml(x, i) : flatHtml(x);
   return (
     `<article class="${cls}">${indexHtml(x)}${toggle}${x.page ? pageButton(i, -1) : ''}<div class="sentence-body">${body}</div>` +
@@ -636,7 +638,7 @@ function hideIndexNames() {
 }
 /** Ctrl+Z（Mac は ⌘Z）で戻す、Ctrl+Shift+Z・Ctrl+Y でやり直す。文字の入力中はブラウザの操作に任せる */
 function onKeyDown(e: KeyboardEvent) {
-  const typing = (e.target as Element).closest('#import,textarea,select,input[type=text],input[type=url]');
+  const typing = (e.target as Element).closest('#import,#icon-editor,textarea,select,input[type=text],input[type=url]');
   if (!(e.ctrlKey || e.metaKey) || $('#book').hidden || typing) return;
   const key = e.key.toLowerCase();
   if (key === 'z' && !e.shiftKey) {

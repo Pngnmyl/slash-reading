@@ -354,6 +354,12 @@ export function loadSample() {
 
 // ---- 画面の設定 ----
 
+/**
+ * ⊕⊖ の代わりに使う画像（この端末だけ。PNG の data URL、なければ null）。
+ * open：展開したとき（⊖ の代わり）、closed：折りたたみのとき（⊕ の代わり）
+ */
+export const customIcons: Record<'open' | 'closed', string | null> = { open: null, closed: null };
+
 /** 画面の設定（この端末だけ）と、検索モード */
 export const settings = {
   /** 分割したときに効果音を鳴らす */

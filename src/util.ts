@@ -23,6 +23,10 @@ interface Static {
   '#setting-effect': HTMLInputElement;
   '#setting-indent': HTMLInputElement;
   '#setting-font-size': HTMLInputElement;
+  '#open-icon-editor': HTMLButtonElement;
+  '#icon-editor': HTMLElement;
+  '#icon-editor-close': HTMLButtonElement;
+  '#icon-message': HTMLParagraphElement;
   '#open-import-settings': HTMLButtonElement;
   '#import': HTMLElement;
   '#sheet-login': HTMLButtonElement;

@@ -137,6 +137,19 @@ h1 {
     display: block;
   }
 }
+/* ---- ⊕⊖ の代わりの画像（JSが --icon-open・--icon-closed に画像のURLを入れ、ボタンに印を付ける） ---- */
+.toggle.icon-open,
+.toggle.icon-closed {
+  border-color: transparent; /* 透過背景の画像が、丸い枠に囲まれないように */
+  background: center / contain no-repeat;
+  color: transparent; /* 記号は見せない（読み上げには aria-label を使う） */
+}
+.toggle.icon-open {
+  background-image: var(--icon-open);
+}
+.toggle.icon-closed {
+  background-image: var(--icon-closed);
+}
 .toggle {
   flex: none;
   margin-top: 7px;
@@ -522,6 +535,104 @@ a.word {
   padding: 6px 0;
 }
 /* ---- 取り込みの画面（画面全体に重ねて開く） ---- */
+/* ---- ⊕⊖の画像の画面 ---- */
+#icon-editor {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  overflow: auto;
+  background: var(--bg);
+  padding-top: env(safe-area-inset-top, 0px);
+}
+#icon-editor[hidden] {
+  display: none;
+}
+.icon-slot {
+  margin: 12px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.icon-slot h3 {
+  margin: 0 0 8px;
+  font-size: 15px;
+}
+.icon-previews {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+/* 大きなプレビュー。市松模様の上に置き、透過している部分が分かるようにする */
+.icon-preview {
+  width: 72px;
+  height: 72px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: repeating-conic-gradient(#d6dcde 0 25%, #fff 0 50%) 0 0 / 12px 12px;
+}
+.icon-preview-image {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  color: var(--accent);
+  font-size: 40px;
+  background: center / contain no-repeat;
+}
+/* 画像があれば、記号の代わりに画像を出す */
+.icon-slot[data-slot="open"].has-image .icon-preview-image {
+  background-image: var(--icon-open);
+  color: transparent;
+}
+.icon-slot[data-slot="closed"].has-image .icon-preview-image {
+  background-image: var(--icon-closed);
+  color: transparent;
+}
+/* 実際の大きさの見本（ボタンと同じ見た目。押せない） */
+.icon-sample {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 0;
+}
+.icon-slot[data-slot="open"].has-image .icon-sample {
+  border-color: transparent;
+  background: var(--icon-open) center / contain no-repeat;
+  color: transparent;
+}
+.icon-slot[data-slot="closed"].has-image .icon-sample {
+  border-color: transparent;
+  background: var(--icon-closed) center / contain no-repeat;
+  color: transparent;
+}
+.icon-upload input {
+  display: block;
+  margin-top: 4px;
+}
+.icon-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.icon-actions button {
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+}
+.icon-actions button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+#icon-message {
+  color: var(--cut);
+}
 #import {
   position: fixed;
   inset: 0;
@@ -590,6 +701,7 @@ a.word {
 }
 .import-actions button,
 #open-import-settings,
+#open-icon-editor,
 #settings-sync-button,
 #library-sync-button {
   min-height: 44px;
@@ -602,6 +714,7 @@ a.word {
   cursor: pointer;
 }
 #open-import-settings,
+#open-icon-editor,
 #settings-sync-button,
 #library-sync-button {
   width: 100%;
