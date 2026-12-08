@@ -1,7 +1,7 @@
 // 取り込み：貼り付け・ファイル・スプレッドシートの読み込み、区切りと文字コードの判定、列の割り当て、反映
 import { SUPERSEDED, sheetsGet, showLoginState, getToken } from './google.js';
 import { pushLayer } from './history.js';
-import { openBook, saveItems } from './library.js';
+import { openBook, saveItems, showBookTitle } from './library.js';
 import { render } from './reader.js';
 import { INDEX_SEPARATOR, ST, makeSentence, saveBook } from './state.js';
 import { $, escapeHtml } from './util.js';
@@ -316,7 +316,7 @@ export function applyImport() {
     if (name) item.name = name;
     item.ts = Date.now();
     saveItems();
-    $('#book-title').textContent = item.name;
+    showBookTitle(item.name);
   }
   render();
 }
@@ -484,7 +484,7 @@ export function init() {
       item.name = name;
       item.ts = Date.now();
       saveItems();
-      $('#book-title').textContent = name;
+      showBookTitle(name);
       ST.autoName = name;
     }
     $('#import').hidden = true;

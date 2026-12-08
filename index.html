@@ -21,7 +21,13 @@
 <div id="items"></div><div class="list-actions"><button id="new-folder">新しいフォルダ</button><button id="new-import">新しいリーディングリストを取り込む</button></div></div>
 <!-- 本の画面（文は JS が #sentences に描く） -->
 <div id="book" hidden>
-<p><button id="book-back">← リーディングリスト一覧</button><b id="book-title"></b></p>
+<!-- 本の画面の見出し（スクロールしても画面の上に残る）：一覧へ戻る・本のタイトル（1行に収まらない分は … で省き、
+     マウスを乗せるか押すと全文を下に出す。全文は JS が #book-title-full に入れる）・この本のブックマーク一覧 -->
+<header id="book-header">
+<button id="book-back" aria-label="リーディングリスト一覧へ戻る" title="リーディングリスト一覧へ戻る">← 一覧</button>
+<div id="book-title-box"><button id="book-title" type="button" aria-describedby="book-title-full"></button><span id="book-title-full" role="tooltip"></span></div>
+<button id="book-bookmarks" aria-label="この本のブックマーク" title="この本のブックマーク"><svg class="header-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 2.5h8v11l-4-3-4 3z"/></svg></button>
+</header>
 <p class="hint">⊕で展開し、単語をタップするとそこから分割します。ブロックを長押し（マウスはそのままドラッグ）して、左右に動かすと階層が変わり、直前のブロックに重ねると再結合します。</p>
 <p id="book-message" role="status"></p>
 <main id="sentences"></main>

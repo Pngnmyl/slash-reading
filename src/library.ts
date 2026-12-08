@@ -85,8 +85,18 @@ export function afterItemsChanged() {
     if (!(ST.renaming || ST.moving)) renderList();
   } else {
     const book = findItem(ST.curBook);
-    if (book) $('#book-title').textContent = book.name;
+    if (book) showBookTitle(book.name);
   }
+}
+/** 本の画面の見出しに、本のタイトルを出す（1行に収まらない分は … で省くので、全文はポップ用にも入れておく） */
+export function showBookTitle(name: string) {
+  $('#book-title').textContent = name;
+  $('#book-title-full').textContent = name;
+}
+/** タイトルの全文のポップを出す・しまう（押したとき。マウスを乗せたときは CSS だけで出す） */
+function setTitlePopped(popped: boolean) {
+  $('#book-title-box').classList.toggle('popped', popped);
+  $('#book-title').setAttribute('aria-expanded', String(popped));
 }
 /** 一覧の画面に案内を出し、しばらくしたら消す */
 export function showTopNote(message: string) {
@@ -306,7 +316,7 @@ export function openBook(id: string, scrollTarget: () => void = scrollToLastRead
     item.rd = Date.now(); // 「最後に読んだ順」の並びのため
     saveItems();
   }
-  $('#book-title').textContent = item ? item.name : '';
+  showBookTitle(item ? item.name : '');
   $('#library').hidden = true;
   $('#book').hidden = false;
   $('#toolbar').hidden = false;
@@ -355,6 +365,7 @@ function closeBook() {
 export function showList() {
   if (ST.curBook) closeBook();
   ST.pendingBookmark = null;
+  setTitlePopped(false);
   ST.unwatchBook?.();
   ST.unwatchBook = null;
   ST.curBook = null;
@@ -563,4 +574,13 @@ export function init() {
   };
   $('#toolbar-list').onclick = showList;
   $('#book-back').onclick = showList;
+  $('#book-title').onclick = () => setTitlePopped(!$('#book-title-box').classList.contains('popped'));
+  $('#book-bookmarks').onclick = () => openBookmarks('book');
+  // タイトルの外を押したら・Escape で、全文のポップをしまう
+  document.addEventListener('pointerdown', e => {
+    if (!(e.target as Element).closest?.('#book-title-box')) setTitlePopped(false);
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') setTitlePopped(false);
+  });
 }

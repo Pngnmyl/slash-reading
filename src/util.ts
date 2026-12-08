@@ -15,7 +15,10 @@ interface Static {
   '#new-import': HTMLButtonElement;
   '#book': HTMLDivElement;
   '#book-back': HTMLButtonElement;
-  '#book-title': HTMLElement;
+  '#book-title': HTMLButtonElement;
+  '#book-title-box': HTMLDivElement;
+  '#book-title-full': HTMLSpanElement;
+  '#book-bookmarks': HTMLButtonElement;
   '#book-message': HTMLParagraphElement;
   '#sentences': HTMLElement;
   '#settings': HTMLDivElement;

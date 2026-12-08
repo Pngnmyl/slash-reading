@@ -31,14 +31,14 @@ const CUT_SOUND_VOLUME = 0.5,
 const NOTE_MS = 4000;
 /** コピーボタンを「済み」の見た目（✓）にしておく時間（ミリ秒） */
 const COPIED_MARK_MS = 1500;
-/**
- * コピーボタンの絵（2枚重なった紙）。文字の記号（⧉ など）は端末によって表示できないことがあるので、図で描く。
- * 色は文字の色（currentColor）に合わせ、読み上げはボタンの aria-label を使う
- */
 /** ブックマークのボタンの絵（しおり）。付いているときは塗りつぶす（CSSで aria-pressed を見て塗る） */
 const BOOKMARK_ICON =
   '<svg class="bookmark-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false">' +
   '<path d="M4 2.5h8v11l-4-3-4 3z"/></svg>';
+/**
+ * コピーボタンの絵（2枚重なった紙）。文字の記号（⧉ など）は端末によって表示できないことがあるので、図で描く。
+ * 色は文字の色（currentColor）に合わせ、読み上げはボタンの aria-label を使う
+ */
 const COPY_ICON =
   '<svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false">' +
   '<rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M3.5 10.5h-1v-8h8v1"/></svg>';
