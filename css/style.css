@@ -102,8 +102,8 @@ h1 {
   padding-top: 2px;
 }
 .blk {
-  --ind: 24px;
   position: relative;
+  margin-left: calc(var(--d, 0) * var(--ind, 24px));
   display: block;
   width: fit-content;
   max-width: 100%;
@@ -122,8 +122,8 @@ h1 {
 .blk::before {
   content: "";
   position: absolute;
-  left: calc(-29px - var(--d) * var(--ind));
-  width: calc(29px + var(--d) * var(--ind));
+  left: calc(-29px - var(--d, 0) * var(--ind, 24px));
+  width: calc(29px + var(--d, 0) * var(--ind, 24px));
   top: 50%;
   border-top: 1.5px solid var(--acc);
 }

@@ -89,7 +89,7 @@ export const art = (x, i) =>
       ? x.b
           .map(
             (b, k) =>
-              `<div class="blk" data-s="${i}" data-k="${k}" data-d="${b.d}" style="margin-left:${b.d * O.ind}px;--ind:${O.ind}px;--d:${b.d}">` +
+              `<div class="blk" data-s="${i}" data-k="${k}" data-d="${b.d}">` +
               x.w
                 .slice(b.s, b.e)
                 .map((w, j) => wd(w, b.s + j))
@@ -101,6 +101,14 @@ export const art = (x, i) =>
   '</div>' +
   (x.open && x.x.length ? band(i, 1) : '') +
   '</article>';
+// ブロックの深さ（インデント）を、HTMLのstyle属性ではなくJSから指定する（CSPでstyle属性を禁止しているため）
+export function depth(root) {
+  root.querySelectorAll('.blk').forEach(e => e.style.setProperty('--d', e.dataset.d));
+}
+export function setInd(v) {
+  O.ind = v;
+  document.documentElement.style.setProperty('--ind', v + 'px');
+}
 export function render() {
   if (ST.P && !ST.P.drag) {
     clearTimeout(ST.P.tm);
@@ -110,6 +118,7 @@ export function render() {
     if (!x.open) x.pg = 0;
   });
   L.innerHTML = ST.S.map(art).join('');
+  depth(L);
   done();
 }
 // 指定した文だけを描き直す（多数ある場合や、画面と文の数が合わないときは全体を描き直す）
@@ -133,6 +142,7 @@ export function renderS(a) {
     const t = document.createElement('template');
     t.innerHTML = art(x, i);
     const n = t.content.firstElementChild;
+    depth(n);
     L.replaceChild(n, old);
     if (sel) {
       let g = n.querySelector(sel);
@@ -254,7 +264,7 @@ export function applyO(o) {
     Number.isFinite(+v) && v !== null && v !== '' ? Math.min(b, Math.max(a, +v)) : d;
   O.snd = o.snd !== false;
   O.fx = o.fx !== false;
-  O.ind = num(o.ind, 12, 48, 24);
+  setInd(num(o.ind, 12, 48, 24));
   setFs(num(o.fs, 14, 32, 18));
   $('#o-snd').checked = O.snd;
   $('#o-fx').checked = O.fx;
@@ -456,7 +466,7 @@ export function init() {
     saveO();
   };
   $('#o-ind').oninput = e => {
-    O.ind = +e.target.value;
+    setInd(+e.target.value);
     saveO();
     if (!ST.IR)
       ST.IR = requestAnimationFrame(() => {
