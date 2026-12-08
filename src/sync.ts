@@ -3,7 +3,7 @@ import { SUP, gtoken } from './google.js';
 import { afterIdx, fixIdx, mergeIdx, saveIdx } from './library.js';
 import { applyO, fit, markLast, rdr, render, renderS, toLast } from './reader.js';
 import { ST, T, mk, save, vb } from './state.js';
-import type { IndexDoc, Payload, SavedBook, Snapshot } from './types.js';
+import type { Entry, IndexDoc, Payload, SavedBook, Snapshot } from './types.js';
 export const MAXP = 2000000;
 // 押している間は描き直さない（最長約6秒）
 export const setSync = (t: string) =>
@@ -36,7 +36,8 @@ export function push() {
 }
 export async function doPush() {
   ST.pend = null;
-  if (!ST.REF || !ST.READY) return;
+  // 文が1つもない＝この端末にまだ中身がない本。空の本を送って、ほかの端末の中身を消さない
+  if (!ST.REF || !ST.READY || !ST.S.length) return;
   const p = JSON.stringify(payload());
   if (p === ST.LAST) return;
   if (p.length > MAXP) {
@@ -64,13 +65,20 @@ export function remote(snap: Snapshot<Payload>) {
   if (snap.metadata.hasPendingWrites) return;
   if (!snap.exists) {
     ST.READY = true;
+    if (!ST.S.length) {
+      // 一覧には届いたが、本の中身はまだ（元の端末からの送信が終わっていない、失敗した など）。届くまで待つ
+      setSync('このリーディングリストの中身は、まだ届いていません（元の端末で同期すると届きます）');
+      return;
+    }
     setSync('同期済み');
     push();
     return;
   }
   const d = snap.data();
-  if (!Array.isArray(d.lib)) {
+  // 中身が壊れている、または空（古い版のアプリが送った空の本など）なら採用せず、この端末の内容で直す
+  if (!Array.isArray(d.lib) || (!d.lib.length && ST.S.length)) {
     ST.READY = true;
+    ST.LAST = '';
     push();
     return;
   }
@@ -110,6 +118,9 @@ export function remote(snap: Snapshot<Payload>) {
     ST.LAST = '';
     push();
   } else {
+    // 文ごとに新しいほうを採用する。この端末のほうが新しい文があれば、送り直す
+    // （ほかの端末が古い内容で上書きしたときに、この端末の変更が同期先から消えたままにならないように）
+    let mine = false;
     d.lib.forEach((r, i) => {
       const s = ST.S[i];
       if (s && s.t === r.t) {
@@ -125,8 +136,10 @@ export function remote(snap: Snapshot<Payload>) {
           s.open = !!r.o;
           s.v = r.v || 0;
         }
+        if (s.u > (r.u || 0) || (s.v || 0) > (r.v || 0)) mine = true;
       }
     });
+    if (mine) ST.LAST = '';
     setSync('同期済み');
     rdr();
   }
@@ -201,8 +214,12 @@ export function remoteIdx(snap: Snapshot<IndexDoc>) {
   ST.IREADY = true;
   setSync('同期済み');
   if (snap.exists && Array.isArray(snap.data().books)) {
-    mergeIdx(snap.data().books);
+    const books = snap.data().books;
+    mergeIdx(books);
     fixIdx();
+    // 合わせた結果が同期先の内容と違えば（この端末だけが知っている変更があれば）送る。同じなら送らない。
+    // ほかの端末が古い一覧で上書きしても、この端末の変更（削除など）が同期先から消えたままにならないように
+    ST.IL = sameIdx(ST.IDX, books) ? JSON.stringify(ST.IDX) : '';
     if (!ST.GONE) {
       ST.GONE = true;
       ST.IDX.filter(b => b.del && b.k !== 'f' && !b.gone).forEach(b =>
@@ -228,6 +245,15 @@ export function remoteIdx(snap: Snapshot<IndexDoc>) {
     afterIdx();
   }
   pushIdx();
+}
+/** 2つの一覧が同じ内容か（項目の並び順や、項目の中の値の並び順の違いは無視する） */
+export function sameIdx(a: Entry[], b: Entry[]) {
+  const k = (l: Entry[]) =>
+    l
+      .map(e => JSON.stringify(e, Object.keys(e).sort()))
+      .sort()
+      .join('\n');
+  return k(a) === k(b);
 }
 export function subscribeBook() {
   if (!ST.COL || !ST.CUR) return;
@@ -412,12 +438,14 @@ export function startSync() {
   ST.IREF.onSnapshot(remoteIdx, syncErr);
   if (ST.CUR) subscribeBook();
 }
+// 今すぐ同期：先に同期先を読んで合わせてから送る（読む前に送ると、ほかの端末の新しい変更を古い内容で上書きしてしまう）
 export function syncNow() {
-  POLL.slice().forEach(f => f());
-  ST.LAST = '';
-  push();
-  ST.IL = '';
-  pushIdx();
+  Promise.all(POLL.slice().map(f => f())).finally(() => {
+    ST.LAST = '';
+    push();
+    ST.IL = '';
+    pushIdx();
+  });
 }
 export function beginSync() {
   ST.WANT = false;

@@ -153,6 +153,32 @@ test.describe('一覧の合わせ込み（mergeIdx・fixIdx）', () => {
     ]);
   });
 
+  test('ファイルを片付けた印（gone）は、どちらかにあれば付ける', async ({ app }) => {
+    const r = await app.run(S => {
+      S.st.IDX = [{ id: 'a', name: 'A', ts: 5, del: true }];
+      const c = S.fn.mergeIdx([{ id: 'a', name: 'A', ts: 5, del: true, gone: true }]);
+      return [c, S.st.IDX[0].gone];
+    });
+    expect(r).toEqual([true, true]);
+  });
+
+  test('一覧が同じかどうかは、並び順の違いを無視して比べる（sameIdx）', async ({ app }) => {
+    const r = await app.run(S => [
+      S.fn.sameIdx(
+        [
+          { id: 'a', name: 'A', ts: 1 },
+          { id: 'b', name: 'B', rd: 2 },
+        ],
+        [
+          { rd: 2, name: 'B', id: 'b' },
+          { ts: 1, id: 'a', name: 'A' },
+        ],
+      ),
+      S.fn.sameIdx([{ id: 'a', name: 'A', ts: 1 }], [{ id: 'a', name: 'A', ts: 1, del: true }]),
+    ]);
+    expect(r).toEqual([true, false]);
+  });
+
   test('親が循環・存在しない・削除済みなら、ルートへ戻す', async ({ app }) => {
     const r = await app.run(S => {
       S.st.IDX = [

@@ -18,7 +18,7 @@ export function saveIdx() {
   }
   pushIdx();
 }
-// 一覧の合わせ込み：項目ごとに更新時刻（ts）の新しいほうを採用し、最後に読んだ時刻（rd）は大きいほう。何か変わればtrue
+// 一覧の合わせ込み：項目ごとに更新時刻（ts）の新しいほうを採用し、最後に読んだ時刻（rd）は大きいほう、片付けの印（gone）はどちらか。何か変わればtrue
 // 一覧が外（ほかのタブ・端末）から変わったあと：開いている本が削除されていれば、知らせて一覧へ戻す。
 // 名前の入力中・移動先の選択中は、入力が消えないよう描き直さない（保存・取消・移動のときに最新を描く）
 export function afterIdx() {
@@ -57,6 +57,11 @@ export function mergeIdx(books: Entry[]) {
     const w = m.get(b.id)!;
     if (rd && w.rd !== rd) {
       w.rd = rd;
+      c = true;
+    }
+    // Driveのファイルを片付けた印は、どちらかで付いていれば付ける（端末ごとに食い違ったまま送り合わないように）
+    if (((o && o.gone) || b.gone) && !w.gone) {
+      w.gone = true;
       c = true;
     }
   });
@@ -233,11 +238,14 @@ export function showTop() {
         saveIdx();
       }
       save();
-      const r = ST.REF,
-        p = JSON.stringify(payload());
-      if (r && ST.READY && p !== ST.LAST && p.length <= MAXP) {
-        ST.LAST = p;
-        r.set(JSON.parse(p)).catch(() => {});
+      const r = ST.REF;
+      // 中身のない本（まだ届いていない本）は送らない
+      if (r && ST.READY && ST.S.length) {
+        const p = JSON.stringify(payload());
+        if (p !== ST.LAST && p.length <= MAXP) {
+          ST.LAST = p;
+          r.set(JSON.parse(p)).catch(() => {});
+        }
       }
     }
   }

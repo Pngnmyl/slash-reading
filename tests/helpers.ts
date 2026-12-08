@@ -64,6 +64,17 @@ export class FakeDrive {
     const f = this.oldest(name);
     return f && f.content ? JSON.parse(f.content) : null;
   }
+  /** ファイルの中身を書き換える（ほかの端末が書いたものとして。版も新しくなる） */
+  write(name: string, data: unknown) {
+    const f = this.oldest(name);
+    if (!f) throw new Error('no file: ' + name);
+    f.content = JSON.stringify(data);
+    f.ver++;
+  }
+  /** 書き込み（PATCH）の回数 */
+  writes() {
+    return this.log.filter(l => l.startsWith('PATCH')).length;
+  }
   /** ファイルを追加する（アプリを通さずに、ほかの端末が作ったものとして置く） */
   add(name: string, data: unknown) {
     const f = this.create(name);
