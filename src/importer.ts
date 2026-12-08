@@ -95,13 +95,13 @@ export function resetImport() {
   ST.importRows = [];
   ST.importFromFile = false;
   ST.headerTouched = false;
-  $('#im-dl').value = '';
-  $('#im-t').value = '';
-  $('#im-m').innerHTML = '';
-  $('#im-p').innerHTML = '';
-  $('#im-dh').textContent = '';
-  $('#im-s').textContent = '';
-  $('#im-ok').hidden = true;
+  $('#import-delimiter').value = '';
+  $('#import-text').value = '';
+  $('#import-columns').innerHTML = '';
+  $('#import-preview').innerHTML = '';
+  $('#import-delimiter-hint').textContent = '';
+  $('#import-summary').textContent = '';
+  $('#import-apply').hidden = true;
 }
 /** 英語らしい列（「単語 単語」を含む行がいちばん多い列）を、英文の列と見なす */
 function guessEnglishColumn(body: string[][], columns: number[]) {
@@ -123,26 +123,27 @@ function guessIdColumn(header: string[], columns: number[], english: number) {
 /** 貼り付け欄の内容を読み取り、列の割り当てと、先頭の数行の見本を表示する */
 export function readImportText() {
   ST.importPlan = null;
-  $('#im-ok').hidden = true;
-  $('#im-s').textContent = '';
-  const chosen = $('#im-dl').value,
-    text = $('#im-t').value.replace(/^﻿/, ''),
+  $('#import-apply').hidden = true;
+  $('#import-summary').textContent = '';
+  const chosen = $('#import-delimiter').value,
+    text = $('#import-text').value.replace(/^\uFEFF/, ''),
     delimiter = chosen === '' ? detectDelimiter(text, ST.importFromFile) : chosen === 'n' ? '' : chosen;
   ST.importRows = parseTable(text, delimiter);
   const delimiterName =
     delimiter === '\t' ? 'タブ区切り' : delimiter === ',' ? 'カンマ区切り' : '区切りなし（1行が1文）';
-  $('#im-dh').textContent =
+  $('#import-delimiter-hint').textContent =
     chosen === '' && text.trim() ? `判定：${delimiterName}。違うときは上の「区切り文字」で選んでください。` : '';
   const rows = ST.importRows;
   if (!rows.length) {
-    $('#im-m').innerHTML = '';
-    $('#im-p').innerHTML = '';
+    $('#import-columns').innerHTML = '';
+    $('#import-preview').innerHTML = '';
     return;
   }
   const width = rows.reduce((a, r) => Math.max(a, r.length), 0);
   // 利用者が選んでいなければ：1列で、1行目が文らしい（4語以上）なら見出しなし、それ以外は見出しあり
-  if (!ST.headerTouched) $('#im-h').checked = !(width === 1 && rows[0].some(c => c.trim().split(/\s+/).length >= 4));
-  const hasHeader = $('#im-h').checked,
+  if (!ST.headerTouched)
+    $('#import-header').checked = !(width === 1 && rows[0].some(c => c.trim().split(/\s+/).length >= 4));
+  const hasHeader = $('#import-header').checked,
     header = rows[0],
     body = rows.slice(hasHeader ? 1 : 0),
     columns = [...Array(width).keys()],
@@ -152,14 +153,14 @@ export function readImportText() {
   const option = (i: number, selected: boolean) =>
     `<option value="${i}"${selected ? ' selected' : ''}>${escapeHtml(nameOf(i))}</option>`;
   const shown = (i: number) =>
-    `<label><input type="checkbox" class="dc" value="${i}"${i !== english && i !== id ? ' checked' : ''}> ${escapeHtml(nameOf(i))}</label>`;
-  $('#im-m').innerHTML =
-    `<label>英文の列<select id="im-en">${columns.map(i => option(i, i === english)).join('')}</select></label>` +
-    `<label>IDの列<select id="im-id"><option value="-1">なし（英文で照合）</option>${columns.map(i => option(i, i === id)).join('')}</select></label>` +
+    `<label><input type="checkbox" class="shown-column" value="${i}"${i !== english && i !== id ? ' checked' : ''}> ${escapeHtml(nameOf(i))}</label>`;
+  $('#import-columns').innerHTML =
+    `<label>英文の列<select id="import-english-column">${columns.map(i => option(i, i === english)).join('')}</select></label>` +
+    `<label>IDの列<select id="import-id-column"><option value="-1">なし（英文で照合）</option>${columns.map(i => option(i, i === id)).join('')}</select></label>` +
     `<fieldset><legend>表示用の列</legend>${columns.map(shown).join('')}</fieldset>`;
   const cells = (r: string[]) => columns.map(i => `<td>${escapeHtml((r[i] || '').slice(0, 40))}</td>`).join('');
-  $('#im-p').innerHTML =
-    `<table><tr class="hd">${columns.map(i => `<td>${escapeHtml(nameOf(i))}</td>`).join('')}</tr>` +
+  $('#import-preview').innerHTML =
+    `<table><tr class="preview-heading">${columns.map(i => `<td>${escapeHtml(nameOf(i))}</td>`).join('')}</tr>` +
     body
       .slice(0, 3)
       .map(r => `<tr>${cells(r)}</tr>`)
@@ -179,13 +180,15 @@ const matchKey = (id: string, text: string, seen: Record<string, number>) => {
 /** 列の割り当てに従って表を文に変え、今の本と照らし合わせて、反映の内容（件数）を表示する */
 export function planImport() {
   if (!ST.importRows.length) {
-    $('#im-s').textContent = '読み込むデータがありません';
+    $('#import-summary').textContent = '読み込むデータがありません';
     return;
   }
-  const hasHeader = $('#im-h').checked,
-    english = +$('#im-en')!.value,
-    id = +$('#im-id')!.value,
-    shown = [...document.querySelectorAll<HTMLInputElement>('#im-m .dc:checked')].map(e => +e.value);
+  const hasHeader = $('#import-header').checked,
+    english = +$('#import-english-column')!.value,
+    id = +$('#import-id-column')!.value,
+    shown = [...document.querySelectorAll<HTMLInputElement>('#import-columns .shown-column:checked')].map(
+      e => +e.value,
+    );
   const current = new Map<string, Sentence>(),
     seenCurrent: Record<string, number> = {},
     seenNew: Record<string, number> = {};
@@ -213,8 +216,9 @@ export function planImport() {
   }
   if (!rows.length) {
     ST.importPlan = null;
-    $('#im-ok').hidden = true;
-    $('#im-s').textContent = '英文が1文も見つかりません。「英文の列」の選択と、「1行目は見出し」を確認してください。';
+    $('#import-apply').hidden = true;
+    $('#import-summary').textContent =
+      '英文が1文も見つかりません。「英文の列」の選択と、「1行目は見出し」を確認してください。';
     return;
   }
   ST.importPlan = {
@@ -231,9 +235,9 @@ export function planImport() {
     importedAt: ST.importedAt,
   };
   const removed = current.size;
-  $('#im-s').textContent =
+  $('#import-summary').textContent =
     `${rows.length}文を読み込みます（新規${added}・変更${changed}（状態を破棄）・削除${removed}・維持${kept}）`;
-  $('#im-ok').hidden = false;
+  $('#import-apply').hidden = false;
 }
 /** 読み込んだ内容を反映する（新しいリーディングリストを作る、または今の本を取り込み直す） */
 export function applyImport() {
@@ -244,14 +248,14 @@ export function applyImport() {
     plan.isNew !== ST.importingNew || (!plan.isNew && (plan.book !== ST.curBook || plan.importedAt !== ST.importedAt));
   if (stale) {
     ST.importPlan = null;
-    $('#im-ok').hidden = true;
-    $('#im-s').textContent =
+    $('#import-apply').hidden = true;
+    $('#import-summary').textContent =
       '読み込んだあとに、リーディングリストが切り替わったか、ほかの画面で取り込み直されました。もう一度「読み込み」を押してください。';
     return;
   }
   if (ST.importingNew) {
     const id = Date.now().toString(36),
-      name = $('#im-n').value.trim() || '新しいリーディングリスト';
+      name = $('#import-name').value.trim() || '新しいリーディングリスト';
     ST.sentences = plan.rows.map(r => makeSentence(r));
     ST.cfg = plan.cfg;
     ST.importedAt = Date.now();
@@ -271,7 +275,7 @@ export function applyImport() {
     });
     saveItems();
     ST.importPlan = null;
-    $('#im').hidden = true;
+    $('#import').hidden = true;
     ST.curBook = null;
     openBook(id);
     return;
@@ -290,28 +294,28 @@ export function applyImport() {
   ST.undoStack = [];
   ST.redoStack = [];
   ST.importPlan = null;
-  $('#im').hidden = true;
+  $('#import').hidden = true;
   const item = ST.items.find(b => b.id === ST.curBook),
-    name = $('#im-n').value.trim();
+    name = $('#import-name').value.trim();
   if (item) {
     item.n = ST.sentences.length;
     if (name) item.name = name;
     item.ts = Date.now();
     saveItems();
-    $('#bt').textContent = item.name;
+    $('#book-title').textContent = item.name;
   }
   render();
 }
 /** 名前の欄が空か、自動で入れた名前のままなら、name を入れる（利用者が入力した名前は変えない） */
 function suggestName(name: string) {
-  const box = $('#im-n');
+  const box = $('#import-name');
   if (!box.value || box.value === ST.autoName) box.value = ST.autoName = name;
 }
 
 // ---- スプレッドシート ----
 
 export const showSheetMessage = (message?: string) => {
-  $('#gs-m').textContent = message || '';
+  $('#sheet-message').textContent = message || '';
 };
 /** URL（またはID）からスプレッドシートのIDを取り出す */
 export const spreadsheetId = (url: string) => {
@@ -332,11 +336,11 @@ export const toTsv = (rows: unknown[][]) =>
     .join('\n');
 /** スプレッドシートの欄を、前回のシート（なければ空）で準備する */
 export function prepareSheetUi(src: SheetSrc | null | undefined) {
-  $('#gs-u').value = src ? 'https://docs.google.com/spreadsheets/d/' + src.id + '/edit' : '';
-  $('#gs-tl').hidden = true;
-  $('#gs-go').hidden = true;
-  $('#gs-re').hidden = !src;
-  if (src) $('#gs-re').textContent = '前回のシート「' + src.title + '」から再取得';
+  $('#sheet-url').value = src ? 'https://docs.google.com/spreadsheets/d/' + src.id + '/edit' : '';
+  $('#sheet-choice').hidden = true;
+  $('#sheet-load').hidden = true;
+  $('#sheet-reload').hidden = !src;
+  if (src) $('#sheet-reload').textContent = '前回のシート「' + src.title + '」から再取得';
   ST.sheetSrc = null;
   showSheetMessage('');
   showLoginState();
@@ -355,21 +359,21 @@ export async function loadSheet(id: string, title: string, name: string) {
     showSheetMessage('そのシートにはデータがありません。');
     return;
   }
-  $('#im-t').value = toTsv(d.values);
+  $('#import-text').value = toTsv(d.values);
   ST.importFromFile = false;
   ST.headerTouched = false;
-  $('#im-dl').value = '\t';
+  $('#import-delimiter').value = '\t';
   readImportText();
   ST.sheetSrc = { id, title };
   if (name) suggestName(name);
   showSheetMessage('');
-  $('#im-s').textContent =
+  $('#import-summary').textContent =
     d.values.length + '行を読み込みました。列の割り当てを確認して、「読み込み」を押してください。';
 }
 /** スプレッドシートのシートの一覧を読み、選ぶ欄に並べる（URLに gid があれば、そのシートを選んでおく） */
 async function listSheets() {
   const gen = ST.importGen;
-  const id = spreadsheetId($('#gs-u').value);
+  const id = spreadsheetId($('#sheet-url').value);
   if (!id) {
     showSheetMessage('スプレッドシートのURLを入力してください。');
     return;
@@ -377,8 +381,8 @@ async function listSheets() {
   type Meta = { properties: { title: string }; sheets: { properties: { sheetId: number; title: string } }[] };
   const d = await sheetsGet<Meta>(SHEETS_API + id + '?fields=properties.title,sheets.properties(sheetId,title)');
   if (gen !== ST.importGen) return;
-  const gid = (/[#&?]gid=(\d+)/.exec($('#gs-u').value) || [])[1];
-  $('#gs-sel').innerHTML = d.sheets
+  const gid = (/[#&?]gid=(\d+)/.exec($('#sheet-url').value) || [])[1];
+  $('#sheet-select').innerHTML = d.sheets
     .map(({ properties: p }) => {
       const title = escapeHtml(p.title);
       return `<option value="${title}"${String(p.sheetId) === gid ? ' selected' : ''}>${title}</option>`;
@@ -386,8 +390,8 @@ async function listSheets() {
     .join('');
   ST.sheetId = id;
   ST.sheetTitle = d.properties.title;
-  $('#gs-tl').hidden = false;
-  $('#gs-go').hidden = false;
+  $('#sheet-choice').hidden = false;
+  $('#sheet-load').hidden = false;
 }
 /** シート関係の操作を実行し、失敗したら理由を表示する（打ち切ったログインと、閉じた画面の失敗は表示しない） */
 export const runSheetAction = async (action: () => Promise<unknown>) => {
@@ -405,12 +409,12 @@ export const runSheetAction = async (action: () => Promise<unknown>) => {
 
 /** 取り込み画面を開く */
 function openImport() {
-  $('#im').hidden = false;
-  pushLayer('im');
+  $('#import').hidden = false;
+  pushLayer('import');
 }
 /** 選んだファイルを読み込む */
 function onFileChosen() {
-  const input = $('#im-f'),
+  const input = $('#import-file'),
     file = input.files?.[0];
   if (!file) return;
   const gen = ST.importGen;
@@ -423,81 +427,81 @@ function onFileChosen() {
     ST.sheetSrc = null;
     ST.importFromFile = true;
     ST.headerTouched = false;
-    $('#im-dl').value = '';
-    $('#im-t').value = decodeText(buf);
+    $('#import-delimiter').value = '';
+    $('#import-text').value = decodeText(buf);
     suggestName(file.name.replace(/\.[^.]+$/, ''));
     readImportText();
   });
 }
 export function init() {
   // 新しいリーディングリストの取り込み
-  $('#new').onclick = () => {
+  $('#new-import').onclick = () => {
     ST.importingNew = true;
     resetImport();
     prepareSheetUi(null);
-    $('#im-rn').hidden = true;
-    $('#im-n').value = ST.autoName = '';
+    $('#import-rename').hidden = true;
+    $('#import-name').value = ST.autoName = '';
     openImport();
   };
   // 開いている本の取り込み設定（取り込み直し、名前の変更）
-  $('#im-open').onclick = () => {
+  $('#open-import-settings').onclick = () => {
     ST.importingNew = false;
     resetImport();
     prepareSheetUi(ST.cfg.src);
     const item = ST.items.find(b => b.id === ST.curBook);
-    $('#im-n').value = ST.autoName = item ? item.name : '';
-    $('#im-rn').hidden = false;
-    $('#pn').hidden = true;
-    $('#st').setAttribute('aria-expanded', 'false');
+    $('#import-name').value = ST.autoName = item ? item.name : '';
+    $('#import-rename').hidden = false;
+    $('#settings').hidden = true;
+    $('#settings-button').setAttribute('aria-expanded', 'false');
     openImport();
   };
-  $('#im-x').onclick = () => {
-    $('#im').hidden = true;
+  $('#import-close').onclick = () => {
+    $('#import').hidden = true;
     resetImport();
   };
-  $('#im-rn').onclick = () => {
+  $('#import-rename').onclick = () => {
     const item = ST.items.find(b => b.id === ST.curBook),
-      name = $('#im-n').value.trim();
+      name = $('#import-name').value.trim();
     if (item && name) {
       item.name = name;
       item.ts = Date.now();
       saveItems();
-      $('#bt').textContent = name;
+      $('#book-title').textContent = name;
       ST.autoName = name;
     }
-    $('#im').hidden = true;
+    $('#import').hidden = true;
     resetImport();
   };
-  $('#im-t').oninput = e => {
+  $('#import-text').oninput = e => {
     ST.sheetSrc = null;
     // 新しく貼り付けたときは、区切りと見出しの判定をやり直す
     if (/paste|drop|cut/i.test(e.inputType || '')) {
-      $('#im-dl').value = '';
+      $('#import-delimiter').value = '';
       ST.importFromFile = false;
       ST.headerTouched = false;
     }
     readImportText();
   };
-  $('#im-f').onchange = onFileChosen;
-  $('#im-h').onchange = () => {
+  $('#import-file').onchange = onFileChosen;
+  $('#import-header').onchange = () => {
     ST.headerTouched = true;
     readImportText();
   };
-  $('#im-dl').onchange = readImportText;
+  $('#import-delimiter').onchange = readImportText;
   // 列の割り当てを変えたら、読み込み直しが必要
-  $('#im-m').onchange = () => {
-    $('#im-ok').hidden = true;
+  $('#import-columns').onchange = () => {
+    $('#import-apply').hidden = true;
     ST.importPlan = null;
   };
-  $('#im-go').onclick = planImport;
-  $('#im-ok').onclick = applyImport;
-  $('#gs-login').onclick = () =>
+  $('#import-read').onclick = planImport;
+  $('#import-apply').onclick = applyImport;
+  $('#sheet-login').onclick = () =>
     runSheetAction(async () => {
       await getToken(true);
     });
-  $('#gs-tabs').onclick = () => runSheetAction(listSheets);
-  $('#gs-go').onclick = () => runSheetAction(() => loadSheet(ST.sheetId, $('#gs-sel').value, ST.sheetTitle));
-  $('#gs-re').onclick = () =>
+  $('#sheet-list').onclick = () => runSheetAction(listSheets);
+  $('#sheet-load').onclick = () => runSheetAction(() => loadSheet(ST.sheetId, $('#sheet-select').value, ST.sheetTitle));
+  $('#sheet-reload').onclick = () =>
     runSheetAction(async () => {
       const src = ST.cfg.src;
       if (src) await loadSheet(src.id, src.title, '');

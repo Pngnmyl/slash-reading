@@ -6,8 +6,8 @@ const SAMPLE = 'サンプル（英文3文）';
 test('初めて開くとサンプルがあり、開くと3文が折りたたまれて並ぶ', async ({ app }) => {
   expect(await app.listNames()).toEqual([SAMPLE]);
   await app.openBook(SAMPLE);
-  await expect(app.page.locator('#list .sn')).toHaveCount(3);
-  await expect(app.page.locator('#list .sn.open')).toHaveCount(0);
+  await expect(app.page.locator('#sentences .sentence')).toHaveCount(3);
+  await expect(app.page.locator('#sentences .sentence.open')).toHaveCount(0);
   await expect(app.sentence(0).locator('.flat')).toHaveText(
     'I think that he will come to the party tomorrow if the weather is fine.',
   );
@@ -15,18 +15,18 @@ test('初めて開くとサンプルがあり、開くと3文が折りたたま�
 
 test('⊕で展開、⊖で折りたたむ（読み上げ名も切り替わる）', async ({ app }) => {
   await app.openBook(SAMPLE);
-  const tg = app.sentence(1).locator('.tg');
+  const tg = app.sentence(1).locator('.toggle');
   await expect(tg).toHaveAttribute('aria-label', '展開する');
   await tg.click();
   await expect(app.sentence(1)).toHaveClass(/\bopen\b/);
-  await expect(app.sentence(1).locator('.tg')).toHaveAttribute('aria-label', '折りたたむ');
-  await expect(app.sentence(1).locator('.blk')).toHaveCount(1);
-  await app.sentence(1).locator('.tg').click();
+  await expect(app.sentence(1).locator('.toggle')).toHaveAttribute('aria-label', '折りたたむ');
+  await expect(app.sentence(1).locator('.block')).toHaveCount(1);
+  await app.sentence(1).locator('.toggle').click();
   await expect(app.sentence(1)).not.toHaveClass(/\bopen\b/);
   // 最後に展開した文に印が付く（ほかの文からは外れる）
   await app.expand(2);
   await app.expand(0);
-  await expect(app.page.locator('#list .sn.last')).toHaveCount(1);
+  await expect(app.page.locator('#sentences .sentence.last-read')).toHaveCount(1);
   await expect(app.sentence(0)).toHaveClass(/\blast\b/);
 });
 
@@ -49,8 +49,8 @@ test.describe('分割・ドラッグ・再結合', () => {
       [3, 5, 1],
       [5, 9, 2],
     ]);
-    await expect(app.sentence(0).locator('.blk')).toHaveCount(3);
-    await expect(app.block(0, 2)).toHaveAttribute('data-d', '2');
+    await expect(app.sentence(0).locator('.block')).toHaveCount(3);
+    await expect(app.block(0, 2)).toHaveAttribute('data-depth', '2');
     await expect(app.block(0, 2)).toHaveText('over the lazy dog.');
     // ブロックの先頭の単語をタップしても、何も変わらない
     await app.split(0, 5);
@@ -93,8 +93,8 @@ test.describe('分割・ドラッグ・再結合', () => {
   });
 
   test('戻す・進む（ボタンと Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y）', async ({ app }) => {
-    const un = app.page.locator('#un'),
-      re = app.page.locator('#re');
+    const un = app.page.locator('#undo'),
+      re = app.page.locator('#redo');
     await expect(un).toBeDisabled();
     await app.split(0, 3);
     await app.split(0, 5);
@@ -118,9 +118,9 @@ test.describe('分割・ドラッグ・再結合', () => {
 
   test('折りたたんだ文の操作を戻すと、展開して見せる', async ({ app }) => {
     await app.split(0, 3);
-    await app.sentence(0).locator('.tg').click();
+    await app.sentence(0).locator('.toggle').click();
     await expect(app.sentence(0)).not.toHaveClass(/\bopen\b/);
-    await app.page.locator('#un').click();
+    await app.page.locator('#undo').click();
     await expect(app.sentence(0)).toHaveClass(/\bopen\b/);
     expect(await app.blocks(0)).toEqual([[0, 9, 0]]);
   });
@@ -146,17 +146,17 @@ test('一覧画面で Ctrl+Z を押しても、エラーにならない', async 
   await app.split(0, 3);
   await app.backToList();
   await app.page.keyboard.press('Control+z');
-  await expect(app.page.locator('#top')).toBeVisible();
+  await expect(app.page.locator('#library')).toBeVisible();
 });
 
 test('名前の入力中は、Ctrl+Z をアプリが横取りしない', async ({ app }) => {
   await app.openBook(SAMPLE);
   await app.expand(0);
   await app.split(0, 3);
-  await app.page.locator('#st').click();
-  await app.page.locator('#im-open').click();
-  await app.page.locator('#im-n').fill('新しい名前');
-  await app.page.locator('#im-n').press('Control+z');
+  await app.page.locator('#settings-button').click();
+  await app.page.locator('#open-import-settings').click();
+  await app.page.locator('#import-name').fill('新しい名前');
+  await app.page.locator('#import-name').press('Control+z');
   expect(await app.run(S => S.st.undoStack.length)).toBe(1);
 });
 
@@ -164,26 +164,28 @@ test('ページめくり：▶で和訳の列、「元の英文に戻る」で�
   await app.openBook(SAMPLE);
   await app.expand(0);
   await app.split(0, 3);
-  await app.sentence(0).locator('.pgb[data-d="1"]').click();
-  await expect(app.sentence(0).locator('.cn')).toContainText('和訳');
-  await expect(app.sentence(0).locator('.ct')).toHaveText('彼は、天気がよければ明日パーティーに来ると思います。');
+  await app.sentence(0).locator('.page-button[data-step="1"]').click();
+  await expect(app.sentence(0).locator('.column-heading')).toContainText('和訳');
+  await expect(app.sentence(0).locator('.column-text')).toHaveText(
+    '彼は、天気がよければ明日パーティーに来ると思います。',
+  );
   // 最後の列では ▶ は押せず、フォーカスは ◀ に移る
-  await expect(app.sentence(0).locator('.pgb[data-d="1"]')).toBeDisabled();
-  await expect(app.sentence(0).locator('.pgb[data-d="-1"]')).toBeFocused();
-  await app.sentence(0).locator('.bk').click();
-  await expect(app.sentence(0).locator('.blk')).toHaveCount(2);
+  await expect(app.sentence(0).locator('.page-button[data-step="1"]')).toBeDisabled();
+  await expect(app.sentence(0).locator('.page-button[data-step="-1"]')).toBeFocused();
+  await app.sentence(0).locator('.back-to-english').click();
+  await expect(app.sentence(0).locator('.block')).toHaveCount(2);
   // 和訳の表示中に「戻す」と、英文の表示に切り替わる
-  await app.sentence(0).locator('.pgb[data-d="1"]').click();
-  await app.page.locator('#un').click();
-  await expect(app.sentence(0).locator('.blk')).toHaveCount(1);
+  await app.sentence(0).locator('.page-button[data-step="1"]').click();
+  await app.page.locator('#undo').click();
+  await expect(app.sentence(0).locator('.block')).toHaveCount(1);
 });
 
 test('検索モード：単語が辞書へのリンクになり、タップしても分割しない', async ({ app }) => {
   await app.openBook(SAMPLE);
-  await app.page.locator('#fd').click();
-  await expect(app.page.locator('#fd')).toHaveAttribute('aria-pressed', 'true');
-  await expect(app.page.locator('#ms')).toHaveText('単語をタップすると、辞書で検索します');
-  const link = app.sentence(0).locator('a.w').last();
+  await app.page.locator('#find').click();
+  await expect(app.page.locator('#find')).toHaveAttribute('aria-pressed', 'true');
+  await expect(app.page.locator('#book-message')).toHaveText('単語をタップすると、辞書で検索します');
+  const link = app.sentence(0).locator('a.word').last();
   await expect(link).toHaveAttribute('href', 'https://www.oxfordlearnersdictionaries.com/search/english/?q=fine');
   await expect(link).toHaveAttribute('target', '_blank');
   await expect(link).toHaveAttribute('rel', /noopener/);
@@ -191,48 +193,48 @@ test('検索モード：単語が辞書へのリンクになり、タップし�
   await app.expand(0);
   const [popup] = await Promise.all([
     app.page.waitForEvent('popup'),
-    app.sentence(0).locator('.blk a.w[data-i="3"]').click(),
+    app.sentence(0).locator('.block a.word[data-word="3"]').click(),
   ]);
   expect(popup.url()).toContain('?q=he');
   await popup.close();
-  await expect(app.page.locator('#fd')).toHaveAttribute('aria-pressed', 'false');
+  await expect(app.page.locator('#find')).toHaveAttribute('aria-pressed', 'false');
   expect(await app.blocks(0)).toHaveLength(1);
 });
 
 test('設定は再読み込みしても残り、壊れた値は範囲内に直す', async ({ app }) => {
   await app.openBook(SAMPLE);
-  await app.page.locator('#st').click();
-  await expect(app.page.locator('#pn')).toBeVisible();
-  await app.page.locator('#o-snd').uncheck();
-  await app.page.locator('#o-fx').uncheck();
-  await app.page.locator('#o-ind').fill('36');
-  await app.page.locator('#o-fs').fill('22');
+  await app.page.locator('#settings-button').click();
+  await expect(app.page.locator('#settings')).toBeVisible();
+  await app.page.locator('#setting-sound').uncheck();
+  await app.page.locator('#setting-effect').uncheck();
+  await app.page.locator('#setting-indent').fill('36');
+  await app.page.locator('#setting-font-size').fill('22');
   const css = () =>
     app.page.evaluate(() => {
       const s = document.documentElement.style;
-      return [s.getPropertyValue('--ind'), s.getPropertyValue('--fs')];
+      return [s.getPropertyValue('--indent'), s.getPropertyValue('--font-size')];
     });
   expect(await css()).toEqual(['36px', '22px']);
   await app.reload();
   expect(await css()).toEqual(['36px', '22px']);
-  await expect(app.page.locator('#o-snd')).not.toBeChecked();
-  await expect(app.page.locator('#o-fx')).not.toBeChecked();
-  await expect(app.page.locator('#o-ind')).toHaveValue('36');
+  await expect(app.page.locator('#setting-sound')).not.toBeChecked();
+  await expect(app.page.locator('#setting-effect')).not.toBeChecked();
+  await expect(app.page.locator('#setting-indent')).toHaveValue('36');
   // 壊れた値
   await app.page.evaluate(() => localStorage.setItem('slr-opt', JSON.stringify({ ind: 999, fs: 'abc', snd: 0 })));
   await app.reload();
   expect(await css()).toEqual(['48px', '18px']);
-  await expect(app.page.locator('#o-snd')).toBeChecked();
+  await expect(app.page.locator('#setting-sound')).toBeChecked();
 });
 
 test('設定の外を押すと、設定が閉じる', async ({ app }) => {
   await app.openBook(SAMPLE);
-  await app.page.locator('#st').click();
-  await expect(app.page.locator('#pn')).toBeVisible();
-  await expect(app.page.locator('#st')).toHaveAttribute('aria-expanded', 'true');
-  await app.page.locator('#bt').click();
-  await expect(app.page.locator('#pn')).toBeHidden();
-  await expect(app.page.locator('#st')).toHaveAttribute('aria-expanded', 'false');
+  await app.page.locator('#settings-button').click();
+  await expect(app.page.locator('#settings')).toBeVisible();
+  await expect(app.page.locator('#settings-button')).toHaveAttribute('aria-expanded', 'true');
+  await app.page.locator('#book-title').click();
+  await expect(app.page.locator('#settings')).toBeHidden();
+  await expect(app.page.locator('#settings-button')).toHaveAttribute('aria-expanded', 'false');
 });
 
 test('効果音：分割すると1回鳴り、オフにすると鳴らない', async ({ device }) => {
@@ -261,9 +263,9 @@ test('効果音：分割すると1回鳴り、オフにすると鳴らない', a
   await app.expand(0);
   await app.split(0, 3);
   await expect.poll(beeps).toBe(1);
-  await app.page.locator('#st').click();
-  await app.page.locator('#o-snd').uncheck();
-  await app.page.locator('#st').click();
+  await app.page.locator('#settings-button').click();
+  await app.page.locator('#setting-sound').uncheck();
+  await app.page.locator('#settings-button').click();
   await app.split(0, 6);
   expect(await app.blocks(0)).toHaveLength(3);
   expect(await beeps()).toBe(1);
@@ -285,15 +287,15 @@ test('英文・訳・見出し・名前に入ったタグは、文字のまま�
     );
   }, evil);
   await app.reload();
-  await expect(app.page.locator('#tl .bo b')).toHaveText('Book ' + evil);
+  await expect(app.page.locator('#items .item-open b')).toHaveText('Book ' + evil);
   await app.openBook('Book');
   await expect(app.sentence(0).locator('.flat')).toHaveText('Hello ' + evil + ' & more');
   await app.expand(0);
-  await app.sentence(0).locator('.pgb[data-d="1"]').click();
-  await expect(app.sentence(0).locator('.ct')).toHaveText(evil);
-  await expect(app.sentence(0).locator('.cn')).toContainText(evil);
-  await app.page.locator('#fd').click();
+  await app.sentence(0).locator('.page-button[data-step="1"]').click();
+  await expect(app.sentence(0).locator('.column-text')).toHaveText(evil);
+  await expect(app.sentence(0).locator('.column-heading')).toContainText(evil);
+  await app.page.locator('#find').click();
   await app.page.waitForTimeout(300);
   expect(await app.page.evaluate(() => (window as unknown as { __xss?: number }).__xss)).toBeUndefined();
-  await expect(app.page.locator('#list img')).toHaveCount(0);
+  await expect(app.page.locator('#sentences img')).toHaveCount(0);
 });

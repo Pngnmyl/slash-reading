@@ -1,5 +1,5 @@
 // オフラインでも開けるように、アプリのファイルを保存しておく（サービスワーカー）
-const V = 'slr-v22';
+const V = 'slr-v23';
 const FILES = [
   './',
   'index.html',

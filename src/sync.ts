@@ -46,11 +46,11 @@ export const bookFileName = (id: string) => (id === 'main' ? 'library' : 'b-' + 
 // ---- 表示 ----
 
 export const setSyncStatus = (text: string) =>
-  document.querySelectorAll('.sy').forEach(e => {
+  document.querySelectorAll('.sync-status').forEach(e => {
     e.textContent = '同期：' + text;
   });
 export const setSyncButtons = (text: string) =>
-  document.querySelectorAll('.sybtn').forEach(e => {
+  document.querySelectorAll('.sync-button').forEach(e => {
     e.textContent = text;
   });
 export const showSyncError = (e: unknown) =>
@@ -595,7 +595,7 @@ async function onSyncButton() {
 function renewOnTap(e: MouseEvent) {
   if (!ST.syncOn || ST.renewing || hasToken() || Date.now() < ST.noAutoLoginUntil) return;
   const target = e.target as Element;
-  if (target.closest?.('#gs-login,.sybtn,#gs-tabs,#gs-go,#gs-re')) return;
+  if (target.closest?.('#sheet-login,.sync-button,#sheet-list,#sheet-load,#sheet-reload')) return;
   ST.renewing = true;
   getToken()
     .then(() => {
@@ -615,6 +615,6 @@ export function init() {
   });
   addEventListener('pagehide', flushPush);
   addEventListener('storage', onStorage);
-  document.querySelectorAll<HTMLElement>('.sybtn').forEach(button => (button.onclick = onSyncButton));
+  document.querySelectorAll<HTMLElement>('.sync-button').forEach(button => (button.onclick = onSyncButton));
   document.addEventListener('click', renewOnTap, true);
 }

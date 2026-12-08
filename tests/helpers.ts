@@ -238,29 +238,29 @@ export class App {
 
   async goto() {
     await this.page.goto('/');
-    await expect(this.page.locator('#top')).toBeVisible();
+    await expect(this.page.locator('#library')).toBeVisible();
   }
   async reload() {
     await this.page.reload();
-    await expect(this.page.locator('#top')).toBeVisible();
+    await expect(this.page.locator('#library')).toBeVisible();
   }
 
   // ---- 一覧 ----
   /** 一覧に見えている項目の名前（フォルダは先頭に ▸ が付く） */
   listNames() {
-    return this.page.locator('#tl .bo b').allTextContents();
+    return this.page.locator('#items .item-open b').allTextContents();
   }
   /** 一覧の項目の行（名前で探す） */
   row(name: string) {
-    return this.page.locator('#tl .bk2').filter({ has: this.page.locator('.bo b', { hasText: name }) });
+    return this.page.locator('#items .item-row').filter({ has: this.page.locator('.item-open b', { hasText: name }) });
   }
   async openBook(name: string) {
-    await this.page.locator('#tl button[data-o]', { hasText: name }).click();
-    await expect(this.page.locator('#app')).toBeVisible();
+    await this.page.locator('#items button[data-open-book]', { hasText: name }).click();
+    await expect(this.page.locator('#book')).toBeVisible();
   }
   async backToList() {
-    await this.page.locator('#bl').click();
-    await expect(this.page.locator('#top')).toBeVisible();
+    await this.page.locator('#toolbar-list').click();
+    await expect(this.page.locator('#library')).toBeVisible();
   }
   /** 開いている本のID */
   bookId() {
@@ -270,24 +270,24 @@ export class App {
   // ---- 取り込み ----
   /** 新しいリーディングリストを、貼り付けた文から作って開く */
   async importNew(name: string, text: string, opts: { header?: boolean } = {}) {
-    await this.page.locator('#new').click();
-    await this.page.locator('#im-n').fill(name);
-    await this.page.locator('#im-t').fill(text);
-    if (opts.header !== undefined) await this.page.locator('#im-h').setChecked(opts.header);
-    await this.page.locator('#im-go').click();
-    await this.page.locator('#im-ok').click();
-    await expect(this.page.locator('#app')).toBeVisible();
-    await expect(this.page.locator('#bt')).toHaveText(name);
+    await this.page.locator('#new-import').click();
+    await this.page.locator('#import-name').fill(name);
+    await this.page.locator('#import-text').fill(text);
+    if (opts.header !== undefined) await this.page.locator('#import-header').setChecked(opts.header);
+    await this.page.locator('#import-read').click();
+    await this.page.locator('#import-apply').click();
+    await expect(this.page.locator('#book')).toBeVisible();
+    await expect(this.page.locator('#book-title')).toHaveText(name);
   }
 
   // ---- 本の画面 ----
   /** i 番目の文 */
   sentence(i: number) {
-    return this.page.locator('#list .sn').nth(i);
+    return this.page.locator('#sentences .sentence').nth(i);
   }
   /** i 番目の文の、k 番目のブロック */
   block(i: number, k: number) {
-    return this.sentence(i).locator(`.blk[data-k="${k}"]`);
+    return this.sentence(i).locator(`.block[data-block="${k}"]`);
   }
   /** 文の状態（英文、ブロック、展開）。その文がまだなければ null */
   state(i: number) {
@@ -301,12 +301,12 @@ export class App {
     return (await this.state(i))?.b ?? [];
   }
   async expand(i: number) {
-    if (!(await this.state(i))?.open) await this.sentence(i).locator('.tg').click();
+    if (!(await this.state(i))?.open) await this.sentence(i).locator('.toggle').click();
     await expect(this.sentence(i)).toHaveClass(/\bopen\b/);
   }
   /** i 番目の文を、w 番目の単語の前で分割する（単語をタップ） */
   async split(i: number, w: number) {
-    await this.sentence(i).locator(`.blk .w[data-i="${w}"]`).click();
+    await this.sentence(i).locator(`.block .word[data-word="${w}"]`).click();
   }
   /** ブロックをマウスでドラッグする（dx：右が正。左へ動かすと浅く、右へ動かすと深くなる） */
   async drag(i: number, k: number, dx: number, dy = 0) {
@@ -352,12 +352,12 @@ export class App {
   }
   /** 同期ボタン（一覧、または設定の中）を押す */
   async pressSync() {
-    if (await this.page.locator('#top').isVisible()) {
-      await this.page.locator('#sy-go2').click();
+    if (await this.page.locator('#library').isVisible()) {
+      await this.page.locator('#library-sync-button').click();
     } else {
-      await this.page.locator('#st').click();
-      await this.page.locator('#sy-go').click();
-      await this.page.locator('#st').click();
+      await this.page.locator('#settings-button').click();
+      await this.page.locator('#settings-sync-button').click();
+      await this.page.locator('#settings-button').click();
     }
   }
   /** ログインして同期を始め、一覧（と開いている本）の最初の読み込みを待つ */
@@ -371,7 +371,7 @@ export class App {
   }
   /** 同期の表示（「同期済み」など） */
   syncText() {
-    return this.page.locator('.sy').first().textContent();
+    return this.page.locator('.sync-status').first().textContent();
   }
 
   /** 同じ端末に、もう1つタブを開く */

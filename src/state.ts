@@ -257,8 +257,8 @@ export function showSaveFailure() {
     message = failed
       ? 'この端末への保存に失敗しました（保存容量がいっぱいかもしれません）。変更が残らない恐れがあります。'
       : '';
-  $('#tms').textContent = message;
-  if (failed) $('#ms').textContent = message;
+  $('#save-warning').textContent = message;
+  if (failed) $('#book-message').textContent = message;
   else updateFindUi();
 }
 export function markSaveFailed(what: 'items' | 'book') {

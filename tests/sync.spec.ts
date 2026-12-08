@@ -21,7 +21,7 @@ test('2台の同期：一覧・本文・分割・展開が届き、Driveのフ�
   await a.expand(0);
   await a.split(0, 3);
   await expect.poll(driveBlocks(drive, file, 0)).toBe(2);
-  await expect(a.page.locator('#sy')).toHaveText('同期：同期済み');
+  await expect(a.page.locator('#settings-sync-status')).toHaveText('同期：同期済み');
 
   const b = await device();
   await b.startSync();
@@ -36,7 +36,7 @@ test('2台の同期：一覧・本文・分割・展開が届き、Driveのフ�
         [3, 9, 1],
       ],
     });
-  await expect(b.page.locator('#list .sn')).toHaveCount(3);
+  await expect(b.page.locator('#sentences .sentence')).toHaveCount(3);
 
   // Bの変更をAが受け取る（ふだんは20秒ごとの確認。ここではすぐに確認させる）
   await b.expand(2);
@@ -71,7 +71,7 @@ test('戻す：自分の分割だけを戻し、ほかの端末の分割は残�
   await a.poll();
   await expect.poll(() => a.blocks(1)).toHaveLength(2);
 
-  await a.page.locator('#un').click();
+  await a.page.locator('#undo').click();
   expect(await a.blocks(0)).toHaveLength(1);
   expect(await a.blocks(1)).toHaveLength(2);
   await expect.poll(driveBlocks(drive, file, 0)).toBe(1);
@@ -80,7 +80,7 @@ test('戻す：自分の分割だけを戻し、ほかの端末の分割は残�
   expect(await b.blocks(1)).toHaveLength(2);
 
   // Aが分割した文を、Bがさらに変える → Aでは戻せない
-  await a.page.locator('#re').click();
+  await a.page.locator('#redo').click();
   await expect.poll(driveBlocks(drive, file, 0)).toBe(2);
   await b.poll();
   await expect.poll(() => b.blocks(0)).toHaveLength(2);
@@ -89,11 +89,11 @@ test('戻す：自分の分割だけを戻し、ほかの端末の分割は残�
   await expect.poll(driveBlocks(drive, file, 0)).toBe(3);
   await a.poll();
   await expect.poll(() => a.blocks(0)).toHaveLength(3);
-  await a.page.locator('#un').click();
-  await expect(a.page.locator('#ms')).toHaveText('ほかの端末で変更されたため、戻せませんでした');
+  await a.page.locator('#undo').click();
+  await expect(a.page.locator('#book-message')).toHaveText('ほかの端末で変更されたため、戻せませんでした');
   expect(await a.blocks(0)).toHaveLength(3);
   // 戻せなかった操作は「進む」に積まない
-  await expect(a.page.locator('#re')).toBeDisabled();
+  await expect(a.page.locator('#redo')).toBeDisabled();
 });
 
 test('一覧の変更（名前・削除）もほかの端末へ届き、削除した本のDriveファイルは片付ける', async ({
@@ -109,8 +109,8 @@ test('一覧の変更（名前・削除）もほかの端末へ届き、削除�
   await b.openBook('消す本');
 
   await a.backToList();
-  await a.row('消す本').locator('[data-x]').click();
-  await a.row('消す本').locator('[data-x]').click();
+  await a.row('消す本').locator('[data-delete]').click();
+  await a.row('消す本').locator('[data-delete]').click();
   await expect.poll(() => drive.names()).not.toContain(file);
   await expect
     .poll(() => drive.read('index.json')?.books.find((x: { id: string }) => 'b-' + x.id + '.json' === file)?.del)
@@ -118,8 +118,8 @@ test('一覧の変更（名前・削除）もほかの端末へ届き、削除�
 
   // Bは開いていた本が削除されたことを知らせて、一覧へ戻る
   await b.poll();
-  await expect(b.page.locator('#top')).toBeVisible();
-  await expect(b.page.locator('#tnote')).toContainText('ほかの画面で削除されました');
+  await expect(b.page.locator('#library')).toBeVisible();
+  await expect(b.page.locator('#library-note')).toContainText('ほかの画面で削除されました');
   expect(await b.listNames()).not.toContain('消す本');
   // Bが削除済みの本を送り直して、ファイルを作り直すことはない
   await b.page.waitForTimeout(1500);
@@ -165,11 +165,11 @@ test.describe('ログイン', () => {
     await app.setLogin('hold');
     await app.run(S => (S.st.loginTimeout = 400));
     await app.pressSync();
-    await expect(app.page.locator('#top .sy')).toContainText('ログインの応答がありません');
+    await expect(app.page.locator('#library .sync-status')).toContainText('ログインの応答がありません');
     await app.releaseLogin();
     await expect.poll(() => app.run(S => S.st.syncOn && S.st.itemsReady)).toBe(true);
-    await expect(app.page.locator('#top .sy')).toHaveText('同期：同期済み');
-    await expect(app.page.locator('#sy-go2')).toHaveText('今すぐ同期');
+    await expect(app.page.locator('#library .sync-status')).toHaveText('同期：同期済み');
+    await expect(app.page.locator('#library-sync-button')).toHaveText('今すぐ同期');
   });
 
   test('同期ボタンを押し直すと新しいログイン窓を開き、打ち切った要求の内部の文言は表示しない', async ({ app }) => {
@@ -177,7 +177,7 @@ test.describe('ログイン', () => {
     await app.pressSync();
     await app.pressSync();
     expect(await app.loginCalls()).toBe(2);
-    await expect(app.page.locator('#top .sy')).not.toContainText('SUPERSEDED');
+    await expect(app.page.locator('#library .sync-status')).not.toContainText('SUPERSEDED');
     await app.releaseLogin();
     await expect.poll(() => app.run(S => S.st.itemsReady)).toBe(true);
   });
@@ -185,7 +185,7 @@ test.describe('ログイン', () => {
   test('ログイン窓を閉じたら、その旨を表示する', async ({ app }) => {
     await app.setLogin('closed');
     await app.pressSync();
-    await expect(app.page.locator('#top .sy')).toContainText('ログインのウィンドウが閉じられました');
+    await expect(app.page.locator('#library .sync-status')).toContainText('ログインのウィンドウが閉じられました');
     expect(await app.run(S => S.st.syncOn)).toBe(false);
   });
 
@@ -196,22 +196,24 @@ test.describe('ログイン', () => {
     await setupA(app, drive);
     drive.expired = true;
     await app.poll();
-    await expect(app.page.locator('#sy')).toContainText('再ログインが必要です（画面を1回タップしてください）');
+    await expect(app.page.locator('#settings-sync-status')).toContainText(
+      '再ログインが必要です（画面を1回タップしてください）',
+    );
     drive.expired = false;
     const before = await app.loginCalls();
-    await app.page.locator('#bt').click();
+    await app.page.locator('#book-title').click();
     await expect.poll(() => app.loginCalls()).toBe(before + 1);
-    await expect(app.page.locator('#sy')).toHaveText('同期：同期済み');
+    await expect(app.page.locator('#settings-sync-status')).toHaveText('同期：同期済み');
   });
 
   test('前回同期していれば、開いたときに同期の再開を案内する（勝手にログイン窓は開かない）', async ({ app }) => {
     await app.startSync();
     await app.reload();
-    await expect(app.page.locator('#sy-go2')).toHaveText('同期を再開する');
-    await expect(app.page.locator('#top .sy')).toContainText('再ログインが必要です');
+    await expect(app.page.locator('#library-sync-button')).toHaveText('同期を再開する');
+    await expect(app.page.locator('#library .sync-status')).toContainText('再ログインが必要です');
     expect(await app.loginCalls()).toBe(0);
     await app.startSync();
-    await expect(app.page.locator('#top .sy')).toHaveText('同期：同期済み');
+    await expect(app.page.locator('#library .sync-status')).toHaveText('同期：同期済み');
   });
 });
 
@@ -235,11 +237,11 @@ test('同じ端末のほかのタブの変更は、開いているタブにす�
   await app.expand(0);
   await app.split(0, 3);
   await expect.poll(() => tab.blocks(0)).toHaveLength(2);
-  await expect(tab.sentence(0).locator('.blk')).toHaveCount(2);
+  await expect(tab.sentence(0).locator('.block')).toHaveCount(2);
   await tab.expand(1);
   await tab.split(1, 4);
   await expect.poll(() => app.blocks(1)).toHaveLength(2);
-  await app.page.locator('#un').click();
+  await app.page.locator('#undo').click();
   expect(await app.blocks(0)).toHaveLength(1);
   expect(await app.blocks(1)).toHaveLength(2);
   await expect.poll(() => tab.blocks(0)).toHaveLength(1);
@@ -260,14 +262,14 @@ test('本の中身がまだ届いていないうちにほかの端末で開い�
   drive.failWrites = name => name.startsWith('b-'); // Aの本の送信が失敗する（通信が切れた、大きすぎる など）
   await a.importNew('届いていない本', EN.join('\n'));
   await a.startSync();
-  await expect(a.page.locator('#sy')).toContainText('同期エラー');
+  await expect(a.page.locator('#settings-sync-status')).toContainText('同期エラー');
   const file = 'b-' + (await a.bookId()) + '.json';
   drive.failWrites = undefined;
   const b = await device();
   await b.startSync();
   await expect.poll(() => b.listNames()).toContain('届いていない本');
   await b.openBook('届いていない本');
-  await expect(b.page.locator('#sy')).toContainText('まだ届いていません');
+  await expect(b.page.locator('#settings-sync-status')).toContainText('まだ届いていません');
   await b.page.waitForTimeout(1200);
   await b.backToList();
   await b.openBook('届いていない本');
@@ -281,7 +283,7 @@ test('本の中身がまだ届いていないうちにほかの端末で開い�
   await expect.poll(() => drive.read(file)?.lib.length).toBe(EN.length);
   await b.poll();
   await expect.poll(() => b.run(S => S.st.sentences.length)).toBe(EN.length);
-  await expect(b.page.locator('#list .sn')).toHaveCount(EN.length);
+  await expect(b.page.locator('#sentences .sentence')).toHaveCount(EN.length);
 });
 
 test('同期先に空の本が置かれても（古い版のアプリなど）、採用せず、この端末の中身で直す', async ({ app, drive }) => {
@@ -299,9 +301,9 @@ test('同期ボタンを押しても、ほかの端末での一覧の変更（�
   drive,
 }) => {
   await a.startSync();
-  await a.page.locator('#nf').click();
-  await a.page.locator('#rn').fill('消すフォルダ');
-  await a.page.locator('#rn').press('Enter');
+  await a.page.locator('#new-folder').click();
+  await a.page.locator('#rename-input').fill('消すフォルダ');
+  await a.page.locator('#rename-input').press('Enter');
   const b = await device();
   await b.startSync();
   await expect.poll(() => b.listNames()).toContain('▸ 消すフォルダ');
@@ -313,8 +315,8 @@ test('同期ボタンを押しても、ほかの端末での一覧の変更（�
     await b.page.waitForTimeout(400);
   }
   const deleted = () => drive.read('index.json')?.books.find((x: { name: string }) => x.name === '消すフォルダ')?.del;
-  await a.row('消すフォルダ').locator('[data-x]').click();
-  await a.row('消すフォルダ').locator('[data-x]').click();
+  await a.row('消すフォルダ').locator('[data-delete]').click();
+  await a.row('消すフォルダ').locator('[data-delete]').click();
   await expect.poll(deleted).toBe(true);
   // 通信が少し遅いときに、Bで同期ボタンを押す
   drive.readDelay = 300;
@@ -326,13 +328,13 @@ test('同期ボタンを押しても、ほかの端末での一覧の変更（�
 
 test('ほかの端末が古い一覧で上書きしても、この端末の変更を送り直す', async ({ app, drive }) => {
   await app.startSync();
-  await app.page.locator('#nf').click();
-  await app.page.locator('#rn').fill('残るフォルダ');
-  await app.page.locator('#rn').press('Enter');
+  await app.page.locator('#new-folder').click();
+  await app.page.locator('#rename-input').fill('残るフォルダ');
+  await app.page.locator('#rename-input').press('Enter');
   await expect.poll(() => JSON.stringify(drive.read('index.json'))).toContain('残るフォルダ');
   const before = drive.read('index.json');
-  await app.row('残るフォルダ').locator('[data-x]').click();
-  await app.row('残るフォルダ').locator('[data-x]').click();
+  await app.row('残るフォルダ').locator('[data-delete]').click();
+  await app.row('残るフォルダ').locator('[data-delete]').click();
   const deleted = () => drive.read('index.json')?.books.find((x: { name: string }) => x.name === '残るフォルダ')?.del;
   await expect.poll(deleted).toBe(true);
   drive.write('index.json', before); // 古い一覧で上書きされた
@@ -359,8 +361,8 @@ test('同期がそろったあとは、確認のたびに送り合わない（�
   await expect.poll(() => b.listNames()).toContain('消す本');
   await b.openBook('消す本');
   await a.backToList();
-  await a.row('消す本').locator('[data-x]').click();
-  await a.row('消す本').locator('[data-x]').click();
+  await a.row('消す本').locator('[data-delete]').click();
+  await a.row('消す本').locator('[data-delete]').click();
   await expect.poll(() => drive.names()).not.toContain(file);
   const round = async () => {
     await a.poll();
@@ -369,7 +371,7 @@ test('同期がそろったあとは、確認のたびに送り合わない（�
     await b.page.waitForTimeout(1000);
   };
   for (let i = 0; i < 3; i++) await round();
-  await expect(b.page.locator('#top')).toBeVisible();
+  await expect(b.page.locator('#library')).toBeVisible();
   const n = drive.writes();
   for (let i = 0; i < 3; i++) await round();
   expect(drive.writes() - n).toBe(0);

@@ -10,50 +10,50 @@
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 <link rel="stylesheet" href="css/style.css"></head><body>
 <h1>スラッシュリーディング・ツリー</h1>
-<div id="top"><p class="hint sy">同期：未接続</p><p id="tms" class="hint" role="status"></p><p id="tnote" class="hint" role="status"></p><button id="sy-go2" class="sybtn">Googleでログインして同期を始める</button><div class="tb"><label>並び順<select id="so"><option value="read">最後に読んだ順</option><option value="date">取り込み日付順（新しい順）</option><option value="name">名前順</option><option value="manual">手動順</option></select></label><button id="srt" hidden>手動で並び替え</button></div>
-<div id="crumb" hidden><button id="upb">← 上の階層</button> <b id="cp"></b></div>
-<div id="tl"></div><div class="two"><button id="nf">新しいフォルダ</button><button id="new">新しいリーディングリストを取り込む</button></div></div>
-<div id="app" hidden>
-<p><button id="back">← リーディングリスト一覧</button><b id="bt"></b></p>
+<div id="library"><p class="hint sync-status">同期：未接続</p><p id="save-warning" class="hint" role="status"></p><p id="library-note" class="hint" role="status"></p><button id="library-sync-button" class="sync-button">Googleでログインして同期を始める</button><div class="sort-bar"><label>並び順<select id="sort-mode"><option value="read">最後に読んだ順</option><option value="date">取り込み日付順（新しい順）</option><option value="name">名前順</option><option value="manual">手動順</option></select></label><button id="manual-sort" hidden>手動で並び替え</button></div>
+<div id="folder-path" hidden><button id="folder-up">← 上の階層</button> <b id="folder-name"></b></div>
+<div id="items"></div><div class="list-actions"><button id="new-folder">新しいフォルダ</button><button id="new-import">新しいリーディングリストを取り込む</button></div></div>
+<div id="book" hidden>
+<p><button id="book-back">← リーディングリスト一覧</button><b id="book-title"></b></p>
 <p class="hint">⊕で展開し、単語をタップするとそこから分割します。ブロックを長押し（マウスはそのままドラッグ）して、左右に動かすと階層が変わり、直前のブロックに重ねると再結合します。</p>
-<p id="ms" role="status"></p>
-<main id="list"></main>
+<p id="book-message" role="status"></p>
+<main id="sentences"></main>
 </div>
-<div id="pn" hidden>
-<label>効果音<input type="checkbox" id="o-snd" checked></label>
-<label>分割エフェクト<input type="checkbox" id="o-fx" checked></label>
-<label>インデント幅<input type="range" id="o-ind" min="12" max="48" value="24"></label>
-<label>文字サイズ<input type="range" id="o-fs" min="14" max="32" value="18"></label>
-<button id="im-open">取り込み設定…</button>
-<p id="sy" class="hint sy">同期：未接続</p>
-<button id="sy-go" class="sybtn">Googleでログインして同期を始める</button>
+<div id="settings" hidden>
+<label>効果音<input type="checkbox" id="setting-sound" checked></label>
+<label>分割エフェクト<input type="checkbox" id="setting-effect" checked></label>
+<label>インデント幅<input type="range" id="setting-indent" min="12" max="48" value="24"></label>
+<label>文字サイズ<input type="range" id="setting-font-size" min="14" max="32" value="18"></label>
+<button id="open-import-settings">取り込み設定…</button>
+<p id="settings-sync-status" class="hint sync-status">同期：未接続</p>
+<button id="settings-sync-button" class="sync-button">Googleでログインして同期を始める</button>
 </div>
-<section id="im" hidden><div class="sheet">
+<section id="import" hidden><div class="sheet">
 <h2>取り込み設定</h2>
 <p class="hint">スプレッドシートの範囲をコピーして貼り付けるか、CSV / TSV ファイルを選んでください。</p>
-<fieldset id="gs"><legend>Googleスプレッドシートから読み込む</legend>
-<button id="gs-login">Googleでログイン</button><span id="gs-st">未ログイン</span>
-<input type="url" id="gs-u" placeholder="スプレッドシートのURL（https://docs.google.com/spreadsheets/d/…）" aria-label="スプレッドシートのURL">
-<button id="gs-tabs">シートを選ぶ</button><button id="gs-re" hidden></button>
-<label id="gs-tl" hidden>シート<select id="gs-sel"></select></label>
-<button id="gs-go" hidden>このシートを読み込む</button>
-<p id="gs-m" role="status"></p></fieldset>
-<label id="im-nl">リーディングリストの名前<input type="text" id="im-n" placeholder="例：英文リーディング 第1章"></label>
-<textarea id="im-t" rows="5" placeholder="ここに貼り付け" aria-label="貼り付け欄（スプレッドシートの範囲やCSVの内容）"></textarea>
-<label>ファイルから読み込む<input type="file" id="im-f" accept=".csv,.tsv,.txt"></label>
-<label>区切り文字<select id="im-dl"><option value="">自動</option><option value="&#9;">タブ</option><option value=",">カンマ</option><option value="n">なし（1行が1文）</option></select></label>
-<p id="im-dh" class="hint" role="status"></p>
-<label><input type="checkbox" id="im-h" checked> 1行目は見出し</label>
-<div id="im-m"></div>
-<div id="im-p"></div>
-<p id="im-s" role="status"></p>
-<div class="act"><button id="im-go">読み込み</button><button id="im-ok" hidden>反映する</button><button id="im-rn" hidden>名前を保存</button><button id="im-x">閉じる</button></div>
+<fieldset id="sheet"><legend>Googleスプレッドシートから読み込む</legend>
+<button id="sheet-login">Googleでログイン</button><span id="sheet-login-state">未ログイン</span>
+<input type="url" id="sheet-url" placeholder="スプレッドシートのURL（https://docs.google.com/spreadsheets/d/…）" aria-label="スプレッドシートのURL">
+<button id="sheet-list">シートを選ぶ</button><button id="sheet-reload" hidden></button>
+<label id="sheet-choice" hidden>シート<select id="sheet-select"></select></label>
+<button id="sheet-load" hidden>このシートを読み込む</button>
+<p id="sheet-message" role="status"></p></fieldset>
+<label id="import-name-label">リーディングリストの名前<input type="text" id="import-name" placeholder="例：英文リーディング 第1章"></label>
+<textarea id="import-text" rows="5" placeholder="ここに貼り付け" aria-label="貼り付け欄（スプレッドシートの範囲やCSVの内容）"></textarea>
+<label>ファイルから読み込む<input type="file" id="import-file" accept=".csv,.tsv,.txt"></label>
+<label>区切り文字<select id="import-delimiter"><option value="">自動</option><option value="&#9;">タブ</option><option value=",">カンマ</option><option value="n">なし（1行が1文）</option></select></label>
+<p id="import-delimiter-hint" class="hint" role="status"></p>
+<label><input type="checkbox" id="import-header" checked> 1行目は見出し</label>
+<div id="import-columns"></div>
+<div id="import-preview"></div>
+<p id="import-summary" role="status"></p>
+<div class="import-actions"><button id="import-read">読み込み</button><button id="import-apply" hidden>反映する</button><button id="import-rename" hidden>名前を保存</button><button id="import-close">閉じる</button></div>
 </div></section>
-<nav id="bar" hidden>
-<button id="bl" aria-label="リーディングリスト一覧">一覧</button>
-<button id="un" aria-label="戻す（元に戻す）">↶ 戻す</button>
-<button id="re" aria-label="進む（やり直す）">↷ 進む</button>
-<button id="fd" aria-pressed="false">検索</button>
-<button id="st" aria-expanded="false">設定</button>
+<nav id="toolbar" hidden>
+<button id="toolbar-list" aria-label="リーディングリスト一覧">一覧</button>
+<button id="undo" aria-label="戻す（元に戻す）">↶ 戻す</button>
+<button id="redo" aria-label="進む（やり直す）">↷ 進む</button>
+<button id="find" aria-pressed="false">検索</button>
+<button id="settings-button" aria-expanded="false">設定</button>
 </nav>
 <script type="module" src="js/main.js"></script></body></html>

@@ -2,65 +2,65 @@
 
 /** 画面にある要素（IDごとの種類）。IDの打ち間違いや、種類に合わない使い方は、変換のときに見つかる */
 interface Static {
-  '#top': HTMLDivElement;
-  '#tms': HTMLParagraphElement;
-  '#tnote': HTMLParagraphElement;
-  '#so': HTMLSelectElement;
-  '#srt': HTMLButtonElement;
-  '#crumb': HTMLDivElement;
-  '#upb': HTMLButtonElement;
-  '#cp': HTMLElement;
-  '#tl': HTMLDivElement;
-  '#nf': HTMLButtonElement;
-  '#new': HTMLButtonElement;
-  '#app': HTMLDivElement;
-  '#back': HTMLButtonElement;
-  '#bt': HTMLElement;
-  '#ms': HTMLParagraphElement;
-  '#list': HTMLElement;
-  '#pn': HTMLDivElement;
-  '#o-snd': HTMLInputElement;
-  '#o-fx': HTMLInputElement;
-  '#o-ind': HTMLInputElement;
-  '#o-fs': HTMLInputElement;
-  '#im-open': HTMLButtonElement;
-  '#im': HTMLElement;
-  '#gs-login': HTMLButtonElement;
-  '#gs-st': HTMLSpanElement;
-  '#gs-u': HTMLInputElement;
-  '#gs-tabs': HTMLButtonElement;
-  '#gs-re': HTMLButtonElement;
-  '#gs-tl': HTMLLabelElement;
-  '#gs-sel': HTMLSelectElement;
-  '#gs-go': HTMLButtonElement;
-  '#gs-m': HTMLParagraphElement;
-  '#im-n': HTMLInputElement;
-  '#im-t': HTMLTextAreaElement;
-  '#im-f': HTMLInputElement;
-  '#im-dl': HTMLSelectElement;
-  '#im-dh': HTMLParagraphElement;
-  '#im-h': HTMLInputElement;
-  '#im-m': HTMLDivElement;
-  '#im-p': HTMLDivElement;
-  '#im-s': HTMLParagraphElement;
-  '#im-go': HTMLButtonElement;
-  '#im-ok': HTMLButtonElement;
-  '#im-rn': HTMLButtonElement;
-  '#im-x': HTMLButtonElement;
-  '#bar': HTMLElement;
-  '#bl': HTMLButtonElement;
-  '#un': HTMLButtonElement;
-  '#re': HTMLButtonElement;
-  '#fd': HTMLButtonElement;
-  '#st': HTMLButtonElement;
+  '#library': HTMLDivElement;
+  '#save-warning': HTMLParagraphElement;
+  '#library-note': HTMLParagraphElement;
+  '#sort-mode': HTMLSelectElement;
+  '#manual-sort': HTMLButtonElement;
+  '#folder-path': HTMLDivElement;
+  '#folder-up': HTMLButtonElement;
+  '#folder-name': HTMLElement;
+  '#items': HTMLDivElement;
+  '#new-folder': HTMLButtonElement;
+  '#new-import': HTMLButtonElement;
+  '#book': HTMLDivElement;
+  '#book-back': HTMLButtonElement;
+  '#book-title': HTMLElement;
+  '#book-message': HTMLParagraphElement;
+  '#sentences': HTMLElement;
+  '#settings': HTMLDivElement;
+  '#setting-sound': HTMLInputElement;
+  '#setting-effect': HTMLInputElement;
+  '#setting-indent': HTMLInputElement;
+  '#setting-font-size': HTMLInputElement;
+  '#open-import-settings': HTMLButtonElement;
+  '#import': HTMLElement;
+  '#sheet-login': HTMLButtonElement;
+  '#sheet-login-state': HTMLSpanElement;
+  '#sheet-url': HTMLInputElement;
+  '#sheet-list': HTMLButtonElement;
+  '#sheet-reload': HTMLButtonElement;
+  '#sheet-choice': HTMLLabelElement;
+  '#sheet-select': HTMLSelectElement;
+  '#sheet-load': HTMLButtonElement;
+  '#sheet-message': HTMLParagraphElement;
+  '#import-name': HTMLInputElement;
+  '#import-text': HTMLTextAreaElement;
+  '#import-file': HTMLInputElement;
+  '#import-delimiter': HTMLSelectElement;
+  '#import-delimiter-hint': HTMLParagraphElement;
+  '#import-header': HTMLInputElement;
+  '#import-columns': HTMLDivElement;
+  '#import-preview': HTMLDivElement;
+  '#import-summary': HTMLParagraphElement;
+  '#import-read': HTMLButtonElement;
+  '#import-apply': HTMLButtonElement;
+  '#import-rename': HTMLButtonElement;
+  '#import-close': HTMLButtonElement;
+  '#toolbar': HTMLElement;
+  '#toolbar-list': HTMLButtonElement;
+  '#undo': HTMLButtonElement;
+  '#redo': HTMLButtonElement;
+  '#find': HTMLButtonElement;
+  '#settings-button': HTMLButtonElement;
 }
 /** 操作によって作られる要素（ないことがある） */
 interface Dynamic {
-  '#rn': HTMLInputElement;
-  '#mvs': HTMLSelectElement;
-  '#im-en': HTMLSelectElement;
-  '#im-id': HTMLSelectElement;
-  '#tl [data-sv]': HTMLButtonElement;
+  '#rename-input': HTMLInputElement;
+  '#move-target': HTMLSelectElement;
+  '#import-english-column': HTMLSelectElement;
+  '#import-id-column': HTMLSelectElement;
+  '#items [data-save-name]': HTMLButtonElement;
 }
 
 /** 要素の取得。画面にある要素は必ずあるものとして返し、作られる要素は null のことがある */
@@ -69,7 +69,7 @@ export function $<K extends keyof Dynamic>(q: K): Dynamic[K] | null;
 export function $(q: string): Element | null {
   return document.querySelector(q);
 }
-export const listEl = $('#list');
+export const listEl = $('#sentences');
 export const escapeHtml = (s: unknown): string =>
   String(s).replace(
     /[&<>"']/g,

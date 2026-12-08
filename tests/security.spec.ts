@@ -74,7 +74,7 @@ test('公開しているページ（localhost以外）では、内部の状態�
     }
   });
   await app.page.goto('http://app.test/');
-  await expect(app.page.locator('#top')).toBeVisible();
+  await expect(app.page.locator('#library')).toBeVisible();
   expect(await app.listNames()).toEqual(['サンプル（英文3文）']);
   expect(await app.page.evaluate(() => 'SLR' in window)).toBe(false);
 });

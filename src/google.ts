@@ -14,7 +14,7 @@ export const NEED_LOGIN = 'NEEDLOGIN';
 /** トークンがあり、期限まで marginMs 以上残っているか */
 export const hasToken = (marginMs = 60000) => !!ST.token && Date.now() < ST.tokenExpiry - marginMs;
 export const showLoginState = () => {
-  $('#gs-st').textContent = hasToken(0) ? 'ログイン済み' : '未ログイン';
+  $('#sheet-login-state').textContent = hasToken(0) ? 'ログイン済み' : '未ログイン';
 };
 /**
  * アクセストークンを得る（有効なものがあればそれを使い、なければログイン窓を開く）。

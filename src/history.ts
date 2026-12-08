@@ -6,7 +6,7 @@ import { ROOT, ST } from './state.js';
 import { $ } from './util.js';
 
 /** 履歴に記録する画面：取り込み画面、設定、本、フォルダ */
-export type Layer = 'im' | 'pn' | 'book' | 'f';
+export type Layer = 'import' | 'settings' | 'book' | 'folder';
 /** 開いた順の画面（閉じたものも、「戻る」で飛ばすまでは残っている） */
 export const openLayers: Layer[] = [];
 /** ページを読み込んだ回ごとの印。再読み込みの前に記録した履歴は、この印が違うので見分けて飛ばす */
@@ -20,30 +20,30 @@ export function pushLayer(layer: Layer) {
 }
 export function isLayerOpen(layer: Layer): boolean {
   switch (layer) {
-    case 'im':
-      return !$('#im').hidden;
-    case 'pn':
-      return !$('#pn').hidden;
+    case 'import':
+      return !$('#import').hidden;
+    case 'settings':
+      return !$('#settings').hidden;
     case 'book':
       return !!ST.curBook;
-    case 'f':
+    case 'folder':
       return ST.curFolder !== ROOT;
   }
 }
 export function closeLayer(layer: Layer) {
   switch (layer) {
-    case 'im':
-      $('#im').hidden = true;
+    case 'import':
+      $('#import').hidden = true;
       resetImport();
       break;
-    case 'pn':
-      $('#pn').hidden = true;
-      $('#st').setAttribute('aria-expanded', 'false');
+    case 'settings':
+      $('#settings').hidden = true;
+      $('#settings-button').setAttribute('aria-expanded', 'false');
       break;
     case 'book':
       showList();
       break;
-    case 'f': {
+    case 'folder': {
       const folder = findItem(ST.curFolder);
       ST.curFolder = folder ? parentOf(folder) : ROOT;
       ST.sorting = false;
