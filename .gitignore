@@ -1,1 +1,3 @@
 node_modules/
+# 変換結果（GitHub Actions が公開のたびに作る）
+js/
