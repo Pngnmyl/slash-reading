@@ -155,7 +155,7 @@ function toLast(){const a=document.querySelectorAll('.sn')[LS];if(LT&&a)a.scroll
 // 元に戻す履歴：1回の操作で変わった文だけを、[{i:文の番号, x:英文, f:変更前, t:変更後}] として記録する。
 // 戻すときは、文が変更後のままのときだけ戻す（ほかの端末から届いた変更は戻さない）
 function commit(s,f){const x=S[s],fb=JSON.stringify(x.b);f();norm(x.b);const tb=JSON.stringify(x.b);if(fb!==tb){U.push([{i:s,x:x.t,f:fb,t:tb}]);if(U.length>200)U.shift();R=[];x.u=Date.now()}renderS([s])}
-function hist(e,cur,to){const t=Date.now(),ch=[];e.forEach(c=>{const x=S[c.i];if(x&&x.t===c.x&&JSON.stringify(x.b)===c[cur]){x.b=JSON.parse(c[to]);x.u=t;if(!x.open){x.open=true;x.v=t}ch.push(c.i)}});return ch}
+function hist(e,cur,to){const t=Date.now(),ch=[];e.forEach(c=>{const x=S[c.i];if(x&&x.t===c.x&&JSON.stringify(x.b)===c[cur]){x.b=JSON.parse(c[to]);x.u=t;x.pg=0;if(!x.open){x.open=true;x.v=t}ch.push(c.i)}});return ch}
 function undo(){const e=U.pop();if(!e)return;const ch=hist(e,'t','f');if(ch.length)R.push(e);else note('ほかの端末で変更されたため、戻せませんでした');renderS(ch)}
 function redo(){const e=R.pop();if(!e)return;const ch=hist(e,'f','t');if(ch.length)U.push(e);else note('ほかの端末で変更されたため、やり直せませんでした');renderS(ch)}
 let NT=0;function note(m){clearTimeout(NT);$('#ms').textContent=m;NT=setTimeout(()=>{if(!(SB||SI))syncUI()},4000)}
@@ -291,7 +291,7 @@ function remote(snap){
  if(p===LAST)return;
  if((d.lu||0)>LU||!S.length||(isSample()&&!(d.lib.length===S.length&&d.lib.every((r,i)=>S[i].t===r.t)))){if(P){clearTimeout(P.tm);P=null}S=d.lib.map((r,i)=>{const s=mk(r);s.b=vb(r.b,s.w.length);s.u=r.u||0;s.open=!!r.o;s.v=r.v||0;return s});CFG=d.cfg;LU=d.lu||0;U=[];R=[];LAST=p;setSync('同期済み');render()}
  else if((d.lu||0)<LU){LAST='';push()}
- else{d.lib.forEach((r,i)=>{const s=S[i];if(s&&s.t===r.t){if((r.u||0)>s.u){s.b=vb(r.b,s.w.length);s.u=r.u}if((r.v||0)>(s.v||0)||((r.v||0)===(s.v||0)&&r.o&&!s.open)){s.open=!!r.o;s.v=r.v||0}}});setSync('同期済み');rdr()}
+ else{d.lib.forEach((r,i)=>{const s=S[i];if(s&&s.t===r.t){if((r.u||0)>s.u){if(P&&P.s===i){clearTimeout(P.tm);P=null}s.b=vb(r.b,s.w.length);s.u=r.u}if((r.v||0)>(s.v||0)||((r.v||0)===(s.v||0)&&r.o&&!s.open)){s.open=!!r.o;s.v=r.v||0}}});setSync('同期済み');rdr()}
 }
 let GONE=false,AUTO='',SORTM=false,RN=null,CURF='root',MV=null,NEWM=false,COL=null,IREF=null,IREADY=false,IL='',UNSUB=null;
 function saveIdx(){try{localStorage.setItem('slr-idx',JSON.stringify(IDX));if(SI){SI=false;showSF()}}catch(e){saveFail('i')}pushIdx()}
@@ -384,9 +384,9 @@ function gtok(){return new Promise((ok,ng)=>{
  if(!window.google||!google.accounts||!google.accounts.oauth2){ng(new Error('Googleのログイン部品を読み込めていません。通信を確認してください。'));return}
  TC=TC||google.accounts.oauth2.initTokenClient({client_id:GID,scope:GSC,callback:r=>TCB&&TCB(r),error_callback:e=>TNG&&TNG(new Error(e&&e.type==='popup_closed'?'ログインのウィンドウが閉じられました':'ログインできませんでした（ポップアップがブロックされていないか確認してください）'))});
  if(TNG)TNG(new Error(SUP)); // 前の要求は打ち切る（遅れて完了しても、トークンは下のTCBで受け取る）
- let tm=0;const fin=(t,er)=>{clearTimeout(tm);if(TNG===rej)TNG=null;er?ng(er):ok(t)},rej=er=>fin(null,er);
+ let tm=0,done=false;const fin=(t,er)=>{clearTimeout(tm);done=true;if(TNG===rej)TNG=null;er?ng(er):ok(t)},rej=er=>fin(null,er);
  tm=setTimeout(()=>rej(new Error('ログインの応答がありません。もう一度、同期ボタンを押してください。')),GTO);
- TCB=r=>{if(r.error){rej(new Error(r.error_description||r.error));return}TK=r.access_token;TKX=Date.now()+(+r.expires_in||3600)*1000;gst();fin(TK)};
+ TCB=r=>{if(r.error){rej(new Error(r.error_description||r.error));return}const late=done;TK=r.access_token;TKX=Date.now()+(+r.expires_in||3600)*1000;gst();fin(TK);setTimeout(()=>lateToken(late),0)};
  TNG=rej;TC.requestAccessToken();
 })}
 async function gj(url){const t=await gtoken(true),r=await fetch(url,{headers:{Authorization:'Bearer '+t}});if(r.status===401){TK=null;TKX=0;gst();throw new Error('ログインの期限が切れました。もう一度「Googleでログイン」を押してください。')}if(!r.ok){let m='';try{m=(await r.json()).error.message}catch(e){}throw new Error(r.status===403?'権限がないか、APIが有効になっていません（'+m+'）':r.status===404?'スプレッドシートが見つかりません。URLとアクセス権を確認してください。':'読み込みに失敗しました（'+r.status+'）')}return r.json()}
@@ -445,7 +445,11 @@ class DDoc{
 const syncErr=e=>setSync(e&&e.message==='NEEDLOGIN'?(Date.now()<NOASK?'再ログインが必要です（設定または一覧画面の同期ボタンを押してください）':'再ログインが必要です（画面を1回タップしてください）'):'同期エラー（通信を確認してください）');
 function startSync(){if(COL)return;COL={doc:n=>{let d=DC.get(n);if(!d){d=new DDoc(n);DC.set(n,d)}return d}};IREF=COL.doc('index');IREADY=false;IREF.onSnapshot(remoteIdx,syncErr);if(CUR)subscribeBook()}
 function syncNow(){POLL.slice().forEach(f=>f());LAST='';push();IL='';pushIdx()}
-document.querySelectorAll('.sybtn').forEach(b=>b.onclick=async()=>{try{if(!(TK&&Date.now()<TKX-60000))await gtoken(true);NOASK=0;try{localStorage.setItem('slr-sync','1')}catch(x){}SYNCON=true;if(COL)syncNow();else startSync();syb('今すぐ同期')}catch(e){if(e.message!==SUP)setSync(e.message||'ログインできませんでした')}});
+// WANT：同期ボタンが押され、まだ同期を始められていない。ログインが遅れて完了したときも、ここから同期を始める
+let WANT=false;
+function beginSync(){WANT=false;NOASK=0;try{localStorage.setItem('slr-sync','1')}catch(x){}SYNCON=true;if(COL)syncNow();else startSync();syb('今すぐ同期')}
+function lateToken(late){if(WANT)beginSync();else if(late&&SYNCON){NOASK=0;syncNow()}}
+document.querySelectorAll('.sybtn').forEach(b=>b.onclick=async()=>{WANT=true;try{if(!(TK&&Date.now()<TKX-60000))await gtoken(true);if(WANT)beginSync()}catch(e){if(e.message!==SUP)setSync(e.message||'ログインできませんでした')}});
 document.addEventListener('click',e=>{
  if(!SYNCON||RENEWING||(TK&&Date.now()<TKX-60000)||Date.now()<NOASK)return;
  if(e.target.closest&&e.target.closest('#gs-login,.sybtn,#gs-tabs,#gs-go,#gs-re'))return;
