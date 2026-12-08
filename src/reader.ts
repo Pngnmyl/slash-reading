@@ -17,6 +17,9 @@ const MOUSE_DRAG_START_PX = 5;
 const TOUCH_SCROLL_PX = 14;
 /** ドラッグで深さを1段変える横の移動量（px） */
 const DEPTH_STEP_PX = 30;
+/** 効果音の長さ（秒）：分割の音と、展開・折りたたみの音 */
+const CUT_SOUND_SECONDS = 0.14,
+  PAGE_SOUND_SECONDS = 0.26;
 /** 案内の文を消すまでの時間（ミリ秒） */
 const NOTE_MS = 4000;
 /** 端末の設定を保存する場所（localStorage のキー） */
@@ -303,44 +306,89 @@ export function renderWhenIdle(tries = 0) {
 
 // ---- 効果音と、切れ目の効果 ----
 
-/** 効果音。再生部品がOSに止められていたら（アプリが裏に回った、着信があった など）、再開してから鳴らす */
-export function playSound() {
+/** 効果音の種類：分割（紙を切る音）、展開・折りたたみ（ページをめくる音） */
+export type SoundKind = 'cut' | 'open' | 'close';
+
+/** 効果音を鳴らす。再生部品がOSに止められていたら（アプリが裏に回った、着信があった など）、再開してから鳴らす */
+export function playSound(kind: SoundKind = 'cut') {
+  const play = () => (kind === 'cut' ? cutSound(ST.audio!) : pageTurnSound(ST.audio!, kind === 'open'));
   try {
     // 再生部品は、利用者の操作（タップ）の中で作る必要があるため、初めて鳴らすときに作る
     ST.audio = ST.audio || new AudioContext();
     if (ST.audio.state !== 'running') {
-      ST.audio.resume().then(beep, () => {});
+      ST.audio.resume().then(play, () => {});
       return;
     }
-    beep();
+    play();
   } catch (e) {
-    // 音が出せない環境でも、分割の操作は続ける
+    // 音が出せない環境でも、操作は続ける
   }
 }
-/** 紙を切るような短い音（雑音を帯域フィルターに通して、すぐ消える音にする） */
-export function beep() {
-  const SECONDS = 0.14;
+/**
+ * 雑音を、帯域フィルター（周波数 from → to へ動かす）と音量の山を通して鳴らす。どの効果音もこの組み立て。
+ * samples は雑音の波形（長さで音の長さが決まる）。高い周波数ほど「シャッ」、低いほど「ザッ」に聞こえる
+ */
+function playNoise(
+  ac: AudioContext,
+  samples: Float32Array,
+  band: { from: number; to: number; q: number },
+  volume: number,
+  highpass = 0,
+) {
+  const now = ac.currentTime,
+    seconds = samples.length / ac.sampleRate,
+    buffer = ac.createBuffer(1, samples.length, ac.sampleRate);
+  buffer.getChannelData(0).set(samples);
+  const source = ac.createBufferSource(),
+    filter = ac.createBiquadFilter(),
+    gain = ac.createGain();
+  source.buffer = buffer;
+  filter.type = 'bandpass';
+  filter.Q.value = band.q;
+  filter.frequency.setValueAtTime(band.from, now);
+  filter.frequency.exponentialRampToValueAtTime(band.to, now + seconds);
+  gain.gain.setValueAtTime(volume, now);
+  gain.gain.exponentialRampToValueAtTime(0.001, now + seconds);
+  let chain: AudioNode = source.connect(filter);
+  // 低い音（机に響くような音）を除くと、紙らしい軽い音になる
+  if (highpass) {
+    const low = ac.createBiquadFilter();
+    low.type = 'highpass';
+    low.frequency.setValueAtTime(highpass, now);
+    chain = chain.connect(low);
+  }
+  chain.connect(gain).connect(ac.destination);
+  source.start();
+}
+/** 紙を切るような短い音：だんだん小さくなる雑音を、高い音から低い音へ素早く下げる（「シュッ」） */
+export function cutSound(ac: AudioContext) {
   try {
-    const ac = ST.audio!,
-      now = ac.currentTime,
-      length = ac.sampleRate * SECONDS,
-      buffer = ac.createBuffer(1, length, ac.sampleRate),
-      samples = buffer.getChannelData(0);
-    // だんだん小さくなる雑音
+    const length = Math.floor(ac.sampleRate * CUT_SOUND_SECONDS),
+      samples = new Float32Array(length);
     for (let i = 0; i < length; i++) samples[i] = (Math.random() * 2 - 1) * (1 - i / length);
-    const source = ac.createBufferSource(),
-      filter = ac.createBiquadFilter(),
-      gain = ac.createGain();
-    source.buffer = buffer;
-    filter.type = 'bandpass';
-    filter.Q.value = 1.2;
-    // 高い音から低い音へ素早く下げると、紙を切る「シュッ」という音に聞こえる
-    filter.frequency.setValueAtTime(7000, now);
-    filter.frequency.exponentialRampToValueAtTime(1800, now + SECONDS);
-    gain.gain.setValueAtTime(0.5, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + SECONDS);
-    source.connect(filter).connect(gain).connect(ac.destination);
-    source.start();
+    playNoise(ac, samples, { from: 7000, to: 1800, q: 1.2 }, 0.5);
+  } catch (e) {}
+}
+/**
+ * ページをめくるような音（「パラッ」）：紙がこすれるざらついた音が膨らんで消え、最後に紙が落ち着く「パサッ」が付く。
+ * 展開（opening）は低い音から高い音へ、折りたたみは高い音から低い音へ動かし、開く・閉じるを聞き分けられるようにする
+ */
+export function pageTurnSound(ac: AudioContext, opening: boolean) {
+  try {
+    const length = Math.floor(ac.sampleRate * PAGE_SOUND_SECONDS),
+      samples = new Float32Array(length);
+    // ざらつき：雑音の大きさを、短い区切り（約1.5ミリ秒）ごとにでたらめに揺らす
+    const GRAIN = Math.max(1, Math.round(ac.sampleRate / 700));
+    let grain = 1;
+    for (let i = 0; i < length; i++) {
+      const p = i / length; // 音の中の位置（0〜1）
+      if (i % GRAIN === 0) grain = 0.5 + Math.random() * 0.5;
+      const swell = Math.sin(Math.PI * Math.min(1, p * 1.15)), // ふくらんで消える山（後半の15%は0）
+        settle = p > 0.78 ? 1.6 * Math.exp(-(p - 0.78) * 40) : 0; // 最後の「パサッ」
+      samples[i] = (Math.random() * 2 - 1) * grain * (0.7 * swell + settle);
+    }
+    const band = opening ? { from: 1500, to: 5000, q: 0.7 } : { from: 5000, to: 1600, q: 0.7 };
+    playNoise(ac, samples, band, 0.35, 500);
   } catch (e) {}
 }
 /** 切った位置に縦線を一瞬出し、新しいブロックを動きで見せる */
@@ -365,7 +413,7 @@ export function splitAt(s: number, k: number, i: number, el: Element) {
   markLastRead(s);
   editBlocks(s, () => ST.sentences[s].blocks.splice(k, 1, { s: b.s, e: i, d: b.d }, { s: i, e: b.e, d: b.d + 1 }));
   if (settings.effect) showCutEffect(rect, s, k + 1);
-  if (settings.sound) playSound();
+  if (settings.sound) playSound('cut');
 }
 
 // ---- ドラッグ（左右で深さを変える、直前のブロックに重ねて再結合する） ----
@@ -557,6 +605,8 @@ function onListClick(e: MouseEvent) {
     x.openAt = Date.now();
     if (x.open) markLastRead(i);
     renderSentences([i]);
+    // ⊕/⊖ を押したときだけ鳴らす（元に戻す操作や、ほかの端末から届いた変更で開いたときは鳴らさない）
+    if (settings.sound) playSound(x.open ? 'open' : 'close');
     return;
   }
   // 検索モードで単語（辞書へのリンク）を押したら、検索モードを終える

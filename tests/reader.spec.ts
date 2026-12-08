@@ -264,38 +264,76 @@ test('分割の効果：切った位置に赤い線が一瞬出て、新しい�
   expect(await cuts()).toHaveLength(1);
 });
 
-test('効果音：分割すると1回鳴り、オフにすると鳴らない', async ({ device }) => {
+test('効果音：分割は紙を切る音、展開・折りたたみはページをめくる音。オフにすると鳴らない', async ({ device }) => {
   const app = await device({ open: false });
-  // 音を出す部品を、鳴った回数を数えるだけのものに置き換える
+  // 音を出す部品を、鳴った音を記録するだけのものに置き換える。
+  // 音の長さ（秒）と、帯域フィルターの周波数が上がるか下がるかで、どの音かを見分ける
   await app.page.addInitScript(() => {
-    const w = window as unknown as { __beeps: number; AudioContext: unknown };
-    w.__beeps = 0;
-    const node = () => ({ connect: (n: unknown) => n, start: () => w.__beeps++ });
-    const param = { value: 0, setValueAtTime() {}, exponentialRampToValueAtTime() {} };
+    type Param = { value: number; from?: number; to?: number; setValueAtTime(v: number): void };
+    const w = window as unknown as { __sounds: string[]; AudioContext: unknown };
+    w.__sounds = [];
+    let seconds = 0;
+    const filters: { type: string; frequency: Param }[] = [];
+    const param = (): Param =>
+      ({
+        value: 0,
+        setValueAtTime(v: number) {
+          this.from = v;
+        },
+        exponentialRampToValueAtTime(v: number) {
+          (this as Param).to = v;
+        },
+        linearRampToValueAtTime() {},
+      }) as Param;
+    const node = () => ({ connect: (n: unknown) => n });
     w.AudioContext = class {
       state = 'running';
       currentTime = 0;
       sampleRate = 8000;
       destination = {};
       resume = () => Promise.resolve();
-      createBuffer = (_c: number, n: number) => ({ getChannelData: () => new Float32Array(Math.floor(n)) });
-      createBufferSource = () => ({ ...node(), buffer: null });
-      createBiquadFilter = () => ({ ...node(), type: '', Q: { ...param }, frequency: { ...param } });
-      createGain = () => ({ ...node(), gain: { ...param } });
+      createBuffer = (_c: number, n: number, rate: number) => {
+        seconds = Math.round((n / rate) * 100) / 100;
+        return { getChannelData: () => new Float32Array(Math.floor(n)) };
+      };
+      createBufferSource = () => ({
+        ...node(),
+        buffer: null,
+        start: () => {
+          const band = filters.filter(f => f.type === 'bandpass').pop()!.frequency;
+          w.__sounds.push(seconds + 's ' + (band.to! > band.from! ? '上がる' : '下がる'));
+        },
+      });
+      createBiquadFilter = () => {
+        const f = { ...node(), type: '', Q: param(), frequency: param() };
+        filters.push(f);
+        return f;
+      };
+      createGain = () => ({ ...node(), gain: param() });
     };
   });
   await app.goto();
-  const beeps = () => app.page.evaluate(() => (window as unknown as { __beeps: number }).__beeps);
+  const sounds = () => app.page.evaluate(() => (window as unknown as { __sounds: string[] }).__sounds);
+  const CUT = '0.14s 下がる',
+    OPEN = '0.26s 上がる',
+    CLOSE = '0.26s 下がる';
   await app.openBook(SAMPLE);
   await app.expand(0);
   await app.split(0, 3);
-  await expect.poll(beeps).toBe(1);
+  await app.sentence(0).locator('.toggle').click();
+  await expect.poll(sounds).toEqual([OPEN, CUT, CLOSE]);
+  // ページめくりのボタン（和訳の表示）や、元に戻す操作で開いたときは鳴らさない
+  await app.expand(1);
+  await app.sentence(1).locator('.page-button[data-step="1"]').click();
+  await app.page.locator('#undo').click();
+  await expect.poll(sounds).toEqual([OPEN, CUT, CLOSE, OPEN]);
   await app.page.locator('#settings-button').click();
   await app.page.locator('#setting-sound').uncheck();
   await app.page.locator('#settings-button').click();
-  await app.split(0, 6);
-  expect(await app.blocks(0)).toHaveLength(3);
-  expect(await beeps()).toBe(1);
+  await app.expand(2);
+  await app.split(2, 3);
+  expect(await app.blocks(2)).toHaveLength(2);
+  expect(await sounds()).toHaveLength(4);
 });
 
 test('英文・訳・見出し・名前に入ったタグは、文字のまま表示され、実行されない', async ({ app }) => {
