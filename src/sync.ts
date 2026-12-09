@@ -39,6 +39,7 @@ import type {
   PayloadSentence,
   SavedBook,
   SavedSentence,
+  Sentence,
   SentenceSource,
   Snapshot,
 } from './types.js';
@@ -111,6 +112,9 @@ export function bookPayload(): Payload {
         u: x.blocksAt,
         o: x.open,
         v: x.openAt,
+        m: x.memo,
+        xw: x.columnsAt,
+        mw: x.memoAt,
       }),
     ),
     ls: ST.lastSentence,
@@ -185,6 +189,26 @@ function adoptRemoteBook(d: Payload, payload: string) {
   render();
 }
 /**
+ * ほかの端末・タブのカードのほうが新しく書き換えられていれば、それを使う。使ったら true。
+ * 表示用の列とメモは別々に比べる（同じ文の訳とメモを別々の端末で書き換えても、両方残るように）。
+ * 書き換え中のカードの書きかけは消さない（state.cardEdit に別に持っている）
+ */
+function takeNewerCards(s: Sentence, r: SentenceSource): boolean {
+  const theirs = makeSentence({ t: s.text, x: r.x, m: r.m, xw: r.xw, mw: r.mw });
+  let taken = false;
+  if (theirs.columnsAt > s.columnsAt) {
+    s.columns = theirs.columns;
+    s.columnsAt = theirs.columnsAt;
+    taken = true;
+  }
+  if (theirs.memoAt > s.memoAt) {
+    s.memo = theirs.memo;
+    s.memoAt = theirs.memoAt;
+    taken = true;
+  }
+  return taken;
+}
+/**
  * 取り込みが同じ本を、文ごとに合わせる（新しいほうを採用）。
  * この端末のほうが新しい文があれば、送り直す（ほかの端末が古い内容で上書きしても、この端末の変更が消えたままにならないように）
  */
@@ -205,7 +229,14 @@ function mergeRemoteSentences(d: Payload) {
       s.open = !!r.o;
       s.openAt = theirsOpenAt;
     }
-    if (s.blocksAt > (r.u || 0) || (s.openAt || 0) > theirsOpenAt) mineIsNewer = true;
+    takeNewerCards(s, r); // 描き直しは最後にまとめて行う（renderWhenIdle）
+    if (
+      s.blocksAt > (r.u || 0) ||
+      (s.openAt || 0) > theirsOpenAt ||
+      s.columnsAt > (r.xw || 0) ||
+      s.memoAt > (r.mw || 0)
+    )
+      mineIsNewer = true;
   });
   if (mineIsNewer) ST.bookSent = '';
   setSyncStatus('同期済み');
@@ -298,6 +329,7 @@ export function mergeFromTab(saved: SavedBook | null) {
       s.openAt = r.v;
       c = true;
     }
+    if (takeNewerCards(s, r)) c = true;
     if (c) changed.push(i);
   });
   if (changed.length) renderSentences(changed);

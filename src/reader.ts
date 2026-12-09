@@ -1,7 +1,7 @@
 // 本の画面：描画、分割・ドラッグ・再結合、元に戻す・やり直す、ページめくり、検索モード、効果音、設定
 import { bookmarkOf, goToPendingBookmark, toggleBookmark, updateBookmarkMarks } from './bookmarks.js';
 import { pushLayer } from './history.js';
-import { INDEX_SEPARATOR, customIcons, settings, ST, limitDepths, saveBook } from './state.js';
+import { CARD_MAX_CHARS, INDEX_SEPARATOR, customIcons, settings, ST, limitDepths, saveBook } from './state.js';
 import { schedulePush } from './sync.js';
 import type { Press, Sentence, UndoEntry } from './types.js';
 import { $, listEl, escapeHtml } from './util.js';
@@ -132,22 +132,51 @@ export function showNote(message: string) {
 
 // ---- 文のHTML ----
 
-/** ページめくりのボタン（step：1 なら次の列、-1 なら前の列） */
+// カード：1枚目は英文、続いて表示用の列（和訳など）、最後尾はメモ。折りたたんだままでも、展開していてもめくれる
+
+/** 文のカードの枚数（英文・表示用の列・メモ） */
+const cardCount = (x: Sentence) => x.columns.length + 2;
+/** カードの位置 page が、最後尾のメモか */
+const isMemoPage = (x: Sentence, page: number) => page === x.columns.length + 1;
+/** i 番目の文のカードを書き換え中なら、その書き換え（文が入れ替わっていたら、書き換え中ではない） */
+const cardEditOf = (i: number) => {
+  const edit = ST.cardEdit;
+  return edit && edit.index === i && edit.text === ST.sentences[i]?.text ? edit : null;
+};
+/** カードの見出し（列の見出し。最後尾は「メモ」） */
+const cardHeading = (x: Sentence, page: number) =>
+  isMemoPage(x, page) ? 'メモ' : ST.cfg.head[page - 1] || '列' + page;
+/** カードの中身（表示用の列の値、またはメモ） */
+const cardValue = (x: Sentence, page: number) => (isMemoPage(x, page) ? x.memo : x.columns[page - 1] || '');
+
+/** ページめくりのボタン（step：1 なら次のカード、-1 なら前のカード。カードの書き換え中は押せない） */
 export const pageButton = (i: number, step: number) => {
   const x = ST.sentences[i],
     page = x.page || 0,
-    disabled = step > 0 ? page >= x.columns.length : page <= 0;
-  return `<button class="page-button" data-sentence="${i}" data-step="${step}" aria-label="${step > 0 ? '次の列' : '前の列'}"${disabled ? ' disabled' : ''}>${step > 0 ? '▶' : '◀'}</button>`;
+    disabled = !!cardEditOf(i) || (step > 0 ? page >= cardCount(x) - 1 : page <= 0);
+  return `<button class="page-button" data-sentence="${i}" data-step="${step}" aria-label="${step > 0 ? '次のカード' : '前のカード'}"${disabled ? ' disabled' : ''}>${step > 0 ? '▶' : '◀'}</button>`;
 };
-/** ページめくり中の文（x.page が1以上）の、列の内容 */
-export const columnHtml = (x: Sentence) => {
-  const i = ST.sentences.indexOf(x),
-    page = x.page!, // 0 は英文、1 からが表示用の列
-    heading = ST.cfg.head[page - 1] || '列' + page;
+/** めくった先のカード（x.page が1以上）：見出し、中身（書き換え中なら書く欄）、ボタン */
+export const cardHtml = (x: Sentence, i: number) => {
+  const page = x.page!,
+    memo = isMemoPage(x, page),
+    heading = cardHeading(x, page),
+    value = cardValue(x, page),
+    edit = cardEditOf(i),
+    head = `<div class="column-heading">${escapeHtml(heading)}　${page + 1} / ${cardCount(x)}</div>`;
+  if (edit && edit.page === page)
+    return (
+      head +
+      `<textarea class="card-editor" data-sentence="${i}" maxlength="${CARD_MAX_CHARS}" rows="4" aria-label="${escapeHtml(heading)}を書き換える">${escapeHtml(edit.draft)}</textarea>` +
+      `<div class="card-actions"><button class="card-save" data-sentence="${i}">保存</button>` +
+      `<button class="card-cancel" data-sentence="${i}">取消</button></div>`
+    );
   return (
-    `<div class="column-heading">${escapeHtml(heading)}　${page + 1} / ${x.columns.length + 1}</div>` +
-    `<p class="column-text">${escapeHtml(x.columns[page - 1] || '（空）')}</p>` +
-    `<button class="back-to-english" data-sentence="${i}">元の英文に戻る</button>`
+    head +
+    // 空のときは、空だと分かる文字を薄く出す
+    `<p class="column-text${value ? '' : ' empty'}">${escapeHtml(value || (memo ? '（メモはまだありません）' : '（空）'))}</p>` +
+    `<div class="card-actions"><button class="back-to-english" data-sentence="${i}">元の英文に戻る</button>` +
+    `<button class="card-edit" data-sentence="${i}">${memo && !value ? 'メモを書く' : '編集'}</button></div>`
   );
 };
 /** 展開した文の、ブロックの並び */
@@ -168,8 +197,8 @@ const flatHtml = (x: Sentence) =>
   `<p class="flat">${x.words.map((w, j) => (settings.findMode ? wordHtml(w, j) : escapeHtml(w))).join(' ')}</p>`;
 
 /**
- * 1文のHTML：左上のブックマークのボタンとインデックス、⊕/⊖ のボタン、本文（折りたたみ＝1行の英文、展開＝ブロックの並び、ページめくり中＝列の内容）、ページめくりのボタン、
- * 左下のコピーボタン。
+ * 1文のHTML：左上のブックマークのボタンとインデックス、⊕/⊖ のボタン、本文（折りたたみ＝1行の英文、展開＝ブロックの並び、
+ * カードをめくった先＝そのカード）、ページめくりのボタン（右上の ▶ はいつも、左の ◀ はめくった先だけ）、左下のコピーボタン。
  * 文字はすべて escapeHtml を通す（取り込んだ表にタグが入っていても、実行されないように）
  */
 export const sentenceHtml = (x: Sentence, i: number) => {
@@ -177,17 +206,16 @@ export const sentenceHtml = (x: Sentence, i: number) => {
     'sentence' +
     (x.open ? ' open' : '') +
     (x.page ? ' paging' : '') +
-    (x.open && x.columns.length ? ' has-columns' : '') +
     (ST.lastSentenceAt && i === ST.lastSentence ? ' last-read' : '') +
     (x.id ? ' has-index' : '') +
     (bookmarkOf(i) ? ' bookmarked' : '');
   // ⊕⊖ の代わりの画像があれば、印（icon-open / icon-closed）を付け、CSSで画像を出す（記号は隠し、読み上げは aria-label）
   const icon = x.open ? (customIcons.open ? ' icon-open' : '') : customIcons.closed ? ' icon-closed' : '';
   const toggle = `<button class="toggle${icon}" data-sentence="${i}" aria-label="${x.open ? '折りたたむ' : '展開する'}">${x.open ? '⊖' : '⊕'}</button>`;
-  const body = x.page ? columnHtml(x) : x.open ? blocksHtml(x, i) : flatHtml(x);
+  const body = x.page ? cardHtml(x, i) : x.open ? blocksHtml(x, i) : flatHtml(x);
   return (
     `<article class="${cls}">${bookmarkButtonHtml(i)}${indexHtml(x)}${toggle}${x.page ? pageButton(i, -1) : ''}<div class="sentence-body">${body}</div>` +
-    (x.open && x.columns.length ? pageButton(i, 1) : '') +
+    pageButton(i, 1) +
     copyButtonHtml(i) +
     '</article>'
   );
@@ -246,13 +274,19 @@ export function applyDepths(root: ParentNode) {
 export function render() {
   // 押している途中のブロックは描き直すと消えるので、押していることを取りやめる（ドラッグ中なら呼ぶ側が待つ）
   if (ST.press && !ST.press.dragging) cancelPress();
-  // 折りたたんだ文は、次に開いたとき英文から見せる
-  ST.sentences.forEach(x => {
-    if (!x.open) x.page = 0;
-  });
+  // カードを書いている途中なら、描き直したあとも書く欄にフォーカスを戻す（同期などで描き直しても、書き続けられるように）
+  const writing = document.activeElement?.classList.contains('card-editor')
+    ? (document.activeElement as HTMLTextAreaElement)
+    : null;
+  const caret = writing ? [writing.selectionStart, writing.selectionEnd] : null;
   updateBookmarkMarks(); // 文ごとのブックマークを調べてから描く
   listEl.innerHTML = ST.sentences.map(sentenceHtml).join('');
   applyDepths(listEl);
+  if (caret) {
+    const editor = listEl.querySelector<HTMLTextAreaElement>('.card-editor');
+    editor?.focus();
+    editor?.setSelectionRange(caret[0], caret[1]);
+  }
   afterRender();
 }
 /** 描き直したあとに、フォーカスを置くボタン（描き直す前にフォーカスがあったボタンに対応するもの） */
@@ -260,6 +294,8 @@ function focusTarget(active: HTMLElement) {
   if (active.classList.contains('toggle')) return '.toggle';
   if (active.classList.contains('page-button')) return `.page-button[data-step="${active.dataset.step}"]`;
   if (active.classList.contains('back-to-english')) return '.page-button[data-step="1"]';
+  if (active.classList.contains('card-editor')) return '.card-editor';
+  if (active.classList.contains('card-edit')) return '.card-edit';
   if (active.classList.contains('copy-sentence')) return '.copy-sentence';
   if (active.classList.contains('bookmark-button')) return '.bookmark-button';
   return null;
@@ -275,7 +311,6 @@ export function renderSentences(indexes: number[]) {
       old = listEl.children[i],
       active = document.activeElement as HTMLElement,
       focus = old.contains(active) ? focusTarget(active) : null;
-    if (!x.open) x.page = 0;
     const tpl = document.createElement('template');
     tpl.innerHTML = sentenceHtml(x, i);
     const el = tpl.content.firstElementChild as HTMLElement;
@@ -646,13 +681,22 @@ function onListClick(e: MouseEvent) {
     index.classList.toggle('popped', show);
     return;
   }
+  // カードの編集・保存・取消
+  const cardButton = target.closest<HTMLButtonElement>('.card-edit,.card-save,.card-cancel');
+  if (cardButton) {
+    const i = +cardButton.dataset.sentence!;
+    if (cardButton.classList.contains('card-edit')) startCardEdit(i);
+    else if (cardButton.classList.contains('card-save')) finishCardEdit(i, true);
+    else finishCardEdit(i, false);
+    return;
+  }
   const pager = target.closest<HTMLButtonElement>('.page-button,.back-to-english');
   if (pager && !pager.disabled) {
     const i = +pager.dataset.sentence!,
       x = ST.sentences[i];
     x.page = pager.classList.contains('back-to-english')
       ? 0
-      : Math.max(0, Math.min(x.columns.length, (x.page || 0) + +pager.dataset.step!));
+      : Math.max(0, Math.min(cardCount(x) - 1, (x.page || 0) + +pager.dataset.step!));
     renderSentences([i]);
     return;
   }
@@ -662,6 +706,8 @@ function onListClick(e: MouseEvent) {
       x = ST.sentences[i];
     x.open = !x.open;
     x.openAt = Date.now();
+    // カードを見ていたら英文に戻す（⊕⊖ は英文の展開・折りたたみ）。書き換え中のカードはそのまま
+    if (!cardEditOf(i)) x.page = 0;
     if (x.open) markLastRead(i);
     renderSentences([i]);
     // ⊕/⊖ を押したときだけ鳴らす（元に戻す操作や、ほかの端末から届いた変更で開いたときは鳴らさない）
@@ -717,6 +763,63 @@ async function copySentence(button: HTMLButtonElement) {
   // 描き直しでボタンが作り直されていれば、新しいボタンには印を付けない（すぐ元の見た目に戻るだけなので問題ない）
   button.classList.add('copied');
   setTimeout(() => button.classList.remove('copied'), COPIED_MARK_MS);
+}
+/** i 番目の文の、いま見ているカードを書き換え始める（今の内容を入れた欄を出し、すぐ書けるようにする） */
+function startCardEdit(i: number) {
+  const x = ST.sentences[i],
+    page = x?.page || 0;
+  if (!x || !page) return;
+  // ほかの文を書き換え中なら、その書きかけは取りやめる（同時に書き換えるのは1枚だけ）
+  const other = ST.cardEdit?.index;
+  ST.cardEdit = { index: i, text: x.text, page, draft: cardValue(x, page) };
+  renderSentences(other !== undefined && other !== i ? [other, i] : [i]);
+  const editor = listEl.children[i]?.querySelector<HTMLTextAreaElement>('.card-editor');
+  editor?.focus();
+  editor?.setSelectionRange(editor.value.length, editor.value.length); // 書き足しやすいよう、最後に置く
+}
+/**
+ * カードの書き換えを終える（save：true なら保存、false なら取消）。
+ * 保存すると、書き換えた時刻を記録する（ほかの端末・タブとは、この時刻で新しいほうを使う）。保存・同期は描き直しのあとで行う
+ */
+function finishCardEdit(i: number, save: boolean) {
+  const edit = cardEditOf(i),
+    x = ST.sentences[i];
+  if (!edit || !x) return;
+  ST.cardEdit = null;
+  if (save) {
+    const value = edit.draft.replace(/\s+$/, '').slice(0, CARD_MAX_CHARS), // 最後の空白・改行だけ落とす
+      now = Date.now();
+    if (isMemoPage(x, edit.page)) {
+      if (x.memo !== value) {
+        x.memo = value;
+        x.memoAt = Math.max(now, x.memoAt + 1);
+      }
+    } else if (x.columns[edit.page - 1] !== value) {
+      x.columns[edit.page - 1] = value;
+      x.columnsAt = Math.max(now, x.columnsAt + 1);
+    }
+  }
+  renderSentences([i]);
+  listEl.children[i]?.querySelector<HTMLButtonElement>('.card-edit')?.focus();
+}
+/** カードの書く欄に書いたとき：書きかけを覚える（描き直しても消えないように） */
+function onCardEditorInput(e: Event) {
+  const editor = e.target as HTMLTextAreaElement;
+  if (!editor.classList?.contains('card-editor') || !ST.cardEdit) return;
+  ST.cardEdit.draft = editor.value;
+}
+/** カードの書く欄のキー：Escape で取消、Ctrl（Mac は ⌘）+Enter で保存 */
+function onCardEditorKey(e: KeyboardEvent) {
+  const editor = e.target as HTMLTextAreaElement;
+  if (!editor.classList?.contains('card-editor')) return;
+  const i = +editor.dataset.sentence!;
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    finishCardEdit(i, false);
+  } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+    e.preventDefault();
+    finishCardEdit(i, true);
+  }
 }
 /** タップで出したインデックスの列名を、しまう */
 function hideIndexNames() {
@@ -779,6 +882,8 @@ function initSettingsPanel() {
 /** 本の画面の操作の受け付けを登録する */
 export function init() {
   listEl.addEventListener('click', onListClick);
+  listEl.addEventListener('input', onCardEditorInput);
+  listEl.addEventListener('keydown', onCardEditorKey);
   listEl.addEventListener('pointerdown', onPointerDown);
   listEl.addEventListener('pointermove', onPointerMove);
   listEl.addEventListener('pointerup', onPointerUp);

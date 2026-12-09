@@ -4,10 +4,11 @@ import { $ } from './util.js';
 import type {
   Block,
   Bookmark,
-  IconSettings,
+  CardEdit,
   Cfg,
   Collection,
   Entry,
+  IconSettings,
   Plan,
   Press,
   SavedBook,
@@ -58,6 +59,8 @@ export interface State {
   redoStack: UndoEntry[];
   /** 押している・ドラッグ中のブロック */
   press: Press | null;
+  /** 書き換え中のカード（文の番号・英文・カードの位置・書きかけ）。描き直しても書きかけが消えないよう、ここに持つ */
+  cardEdit: CardEdit | null;
   /** 効果音の再生部品（初めて鳴らすときに作る） */
   audio: AudioContext | undefined;
   /** 案内を消すタイマー */
@@ -172,6 +175,7 @@ export const ST: State = {
   undoStack: [],
   redoStack: [],
   press: null,
+  cardEdit: null,
   audio: undefined,
   noteTimer: 0,
   indentFrame: 0,
@@ -222,6 +226,12 @@ export const ST: State = {
 
 // ---- 文とブロック ----
 
+/** カード1枚（表示用の列・メモ）の長さの上限（文字数）。保存容量と同期の大きさを使いすぎないように */
+export const CARD_MAX_CHARS = 2000;
+/** カードの文字として使える値か確かめる（保存・同期された値は壊れていることもあるため。文字でなければ空） */
+export const cardText = (value: unknown) => (typeof value === 'string' ? value.slice(0, CARD_MAX_CHARS) : '');
+/** 時刻として使える値（数でなければ 0） */
+const timeOf = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0);
 /** 文を作る（英文の空白はそろえる。ブロックは文全体で1つ） */
 export function makeSentence(r: SentenceSource): Sentence {
   const words = String(r.t).trim().split(/\s+/);
@@ -231,9 +241,12 @@ export function makeSentence(r: SentenceSource): Sentence {
     open: false,
     text: words.join(' '),
     id: r.id || '',
-    columns: r.x || [],
+    columns: Array.isArray(r.x) ? r.x.map(cardText) : [],
+    memo: cardText(r.m),
     blocksAt: r.u || 0,
     openAt: r.v || 0,
+    columnsAt: timeOf(r.xw),
+    memoAt: timeOf(r.mw),
   };
 }
 /** 深さを、先頭は0、それ以降は直前のブロックより1段深いところまでに直す */
@@ -304,6 +317,9 @@ export function saveBook() {
             u: x.blocksAt,
             v: x.openAt,
             open: x.open,
+            m: x.memo,
+            xw: x.columnsAt,
+            mw: x.memoAt,
           }),
         ),
       };
@@ -320,6 +336,7 @@ export function saveBook() {
 /** 本を、この端末の保存データから読み込む（なければ空の本）。読めたら true */
 export function loadBook(id: string): boolean {
   ST.sentences = [];
+  ST.cardEdit = null; // 書き換え中のカードは、前の本のもの
   ST.cfg = emptyCfg();
   ST.importedAt = 0;
   ST.lastSentence = 0;

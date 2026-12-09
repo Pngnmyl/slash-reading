@@ -26,14 +26,32 @@ export interface Sentence {
   text: string;
   /** インデックスの列の値（複数の列は INDEX_SEPARATOR でつなぐ。なければ空）。取り込み直しの照合にも使う */
   id: string;
-  /** 和訳などの、表示用の列の値 */
+  /** 和訳などの、表示用の列の値（カードとして1枚ずつめくって見る。書き換えられる） */
   columns: string[];
+  /** メモ（カードの最後尾。書き換えられる） */
+  memo: string;
   /** ブロックを最後に変えた時刻（端末間の合わせ込みに使う） */
   blocksAt: number;
   /** 展開・折りたたみを最後に変えた時刻 */
   openAt: number;
-  /** ページめくりの位置（0は英文。保存しない） */
+  /** 表示用の列のカードを最後に書き換えた時刻。0 なら書き換えていない（取り込んだまま） */
+  columnsAt: number;
+  /** メモを最後に書き換えた時刻（0 なら書いていない） */
+  memoAt: number;
+  /** ページめくりの位置（0は英文、1〜列の数は表示用の列、その次はメモ。保存しない） */
   page?: number;
+}
+
+/** 書き換え中のカード（State.cardEdit） */
+export interface CardEdit {
+  /** 文の番号 */
+  index: number;
+  /** その文の英文（取り込み直しや同期で、文が入れ替わっていないか確かめるため） */
+  text: string;
+  /** カードの位置（Sentence.page と同じ数え方） */
+  page: number;
+  /** 書きかけの文字 */
+  draft: string;
 }
 
 /** 文を作るときの元の値（保存データ・同期データ・取り込みの行。項目の意味は Sentence と同じ） */
@@ -42,7 +60,13 @@ export interface SentenceSource {
   t: unknown;
   id?: string;
   /** 表示用の列の値 */
-  x?: string[];
+  x?: unknown;
+  /** メモ */
+  m?: unknown;
+  /** 表示用の列のカードを最後に書き換えた時刻 */
+  xw?: number;
+  /** メモを最後に書き換えた時刻 */
+  mw?: number;
   /** ブロックを最後に変えた時刻 */
   u?: number;
   /** 展開・折りたたみを最後に変えた時刻 */
@@ -115,6 +139,12 @@ export interface SavedSentence {
   /** 展開・折りたたみを最後に変えた時刻（Sentence.openAt） */
   v: number;
   open: boolean;
+  /** メモ（Sentence.memo。メモのない古い版の保存データにはない） */
+  m?: string;
+  /** 表示用の列のカードを最後に書き換えた時刻（Sentence.columnsAt。古い版の保存データにはない） */
+  xw?: number;
+  /** メモを最後に書き換えた時刻（Sentence.memoAt。古い版の保存データにはない） */
+  mw?: number;
 }
 
 /** 端末に保存する本（項目の意味は State の同じ名前の値：CFG＝cfg、LU＝importedAt、LS＝lastSentence、LT＝lastSentenceAt） */
@@ -136,6 +166,9 @@ export interface PayloadSentence {
   u: number;
   o: boolean;
   v: number;
+  m?: string;
+  xw?: number;
+  mw?: number;
 }
 
 /** Driveに送る本（lu＝取り込み時刻、ls・lt＝最後に読んだ文とその時刻、lib＝文） */

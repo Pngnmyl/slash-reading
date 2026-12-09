@@ -160,7 +160,9 @@ test('名前の入力中は、Ctrl+Z をアプリが横取りしない', async (
   expect(await app.run(S => S.st.undoStack.length)).toBe(1);
 });
 
-test('ページめくり：▶で和訳の列、「元の英文に戻る」で英文。戻す操作をすると英文の表示に戻る', async ({ app }) => {
+test('ページめくり：▶で和訳の列、最後はメモ、「元の英文に戻る」で英文。戻す操作をすると英文の表示に戻る', async ({
+  app,
+}) => {
   await app.openBook(SAMPLE);
   await app.expand(0);
   await app.split(0, 3);
@@ -169,7 +171,10 @@ test('ページめくり：▶で和訳の列、「元の英文に戻る」で�
   await expect(app.sentence(0).locator('.column-text')).toHaveText(
     '彼は、天気がよければ明日パーティーに来ると思います。',
   );
-  // 最後の列では ▶ は押せず、フォーカスは ◀ に移る
+  // 和訳の次は、最後尾のメモのカード
+  await app.sentence(0).locator('.page-button[data-step="1"]').click();
+  await expect(app.sentence(0).locator('.column-heading')).toContainText('メモ');
+  // 最後のカードでは ▶ は押せず、フォーカスは ◀ に移る
   await expect(app.sentence(0).locator('.page-button[data-step="1"]')).toBeDisabled();
   await expect(app.sentence(0).locator('.page-button[data-step="-1"]')).toBeFocused();
   await app.sentence(0).locator('.back-to-english').click();

@@ -294,12 +294,20 @@ export function applyImport() {
     openBook(id);
     return;
   }
-  // 取り込み直し：英文が同じ文は、分割と展開の状態を引き継ぐ
+  // 取り込み直し：英文が同じ文は、分割と展開の状態とメモを引き継ぐ。
+  // 書き換えたカード（表示用の列）も、列の見出しが同じなら残す（表の内容より、自分で直した内容を優先する）
+  const sameHeadings = JSON.stringify(plan.cfg.head) === JSON.stringify(ST.cfg.head);
   ST.sentences = plan.rows.map(r => {
     const s = makeSentence(r);
     if (r.old && r.old.text === r.t) {
       s.blocks = r.old.blocks;
       s.open = r.old.open;
+      s.memo = r.old.memo;
+      s.memoAt = r.old.memoAt;
+      if (r.old.columnsAt && sameHeadings) {
+        s.columns = r.old.columns;
+        s.columnsAt = r.old.columnsAt;
+      }
     }
     return s;
   });
