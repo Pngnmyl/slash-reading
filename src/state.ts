@@ -401,6 +401,22 @@ export const iconSettings: IconSettings = {
 export const customIcons: Record<'open' | 'closed', string | null> = { open: null, closed: null };
 
 /** 画面の設定（この端末だけ）と、検索モード */
+/**
+ * 「AIに聞く」でプロンプトをコピーしたあとに開く、AIのチャットのページ（設定で選ぶ。none はコピーだけ）。
+ * 並び順は、設定の選択肢（index.html の #setting-ai-service）と同じ
+ */
+export const AI_SERVICES = {
+  none: { label: 'なし（コピーだけ）', url: '' },
+  claude: { label: 'Claude', url: 'https://claude.ai/new' },
+  chatgpt: { label: 'ChatGPT', url: 'https://chatgpt.com/' },
+  gemini: { label: 'Gemini', url: 'https://gemini.google.com/app' },
+  copilot: { label: 'Copilot', url: 'https://copilot.microsoft.com/' },
+} as const;
+export type AiService = keyof typeof AI_SERVICES;
+/** 保存された値が、AIの選択肢の1つか */
+export const isAiService = (value: unknown): value is AiService =>
+  typeof value === 'string' && Object.prototype.hasOwnProperty.call(AI_SERVICES, value);
+
 export const settings = {
   /** 分割したときに効果音を鳴らす */
   sound: true,
@@ -410,6 +426,8 @@ export const settings = {
   indent: 24,
   /** 文字の大きさ（px） */
   fontSize: 18,
+  /** 「AIに聞く」で開くAIのページ */
+  aiService: 'claude' as AiService,
   /** 検索モード（単語をタップすると辞書を開く） */
   findMode: false,
 };

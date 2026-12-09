@@ -9,6 +9,7 @@ import * as sync from './sync.js';
 import * as nav from './history.js';
 import * as icons from './icons.js';
 import * as bookmarks from './bookmarks.js';
+import * as ask from './ask.js';
 import { NEED_LOGIN } from './google.js';
 import { boot } from './library.js';
 import { ST, SYNC_KEY } from './state.js';
@@ -19,11 +20,11 @@ import { setSyncStatus, startSync, showSyncError, setSyncButtons } from './sync.
 if (['localhost', '127.0.0.1'].includes(location.hostname))
   window.SLR = {
     st: ST,
-    fn: Object.assign({}, util, state, reader, importer, library, google, sync, nav, icons, bookmarks),
+    fn: Object.assign({}, util, state, reader, importer, library, google, sync, nav, icons, bookmarks, ask),
   };
 
 // 画面の操作の受け付けを登録する
-for (const m of [reader, importer, sync, library, nav, icons, bookmarks]) m.init();
+for (const m of [reader, importer, sync, library, nav, icons, bookmarks, ask]) m.init();
 
 // 一覧を表示する
 setSyncStatus('この端末のみ');

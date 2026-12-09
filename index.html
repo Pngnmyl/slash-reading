@@ -38,6 +38,14 @@
 <label>分割エフェクト<input type="checkbox" id="setting-effect" checked></label>
 <label>インデント幅<input type="range" id="setting-indent" min="12" max="48" value="24"></label>
 <label>文字サイズ<input type="range" id="setting-font-size" min="14" max="32" value="18"></label>
+<!-- 「AIに聞く」でプロンプトをコピーしたあとに開くAIのページ（値は state.ts の AI_SERVICES と同じ） -->
+<label>AIのページ<select id="setting-ai-service">
+<option value="none">なし（コピーだけ）</option>
+<option value="claude" selected>Claude</option>
+<option value="chatgpt">ChatGPT</option>
+<option value="gemini">Gemini</option>
+<option value="copilot">Copilot</option>
+</select></label>
 <button id="open-import-settings">取り込み設定…</button>
 <button id="open-icon-editor">⊕⊖の画像…</button>
 <button id="open-bookmarks">この本のブックマーク…</button>
@@ -80,6 +88,21 @@
 </div>
 <p id="icon-message" role="status"></p>
 <div class="import-actions"><button id="icon-editor-close">閉じる</button></div>
+</div></section>
+<!-- AIに聞く：プロンプトをコピーしてAIのページを開いたあと、AIの答えを貼り戻して、カードの変更案を反映する画面（ask.ts）。
+     変更案と案内は JS が描く。プロンプトは、コピーできなかったときに手で選んでコピーできるよう、たたんで置いておく -->
+<section id="ask-ai" hidden><div class="sheet">
+<h2>AIに聞く</h2>
+<p id="ask-ai-sentence" class="ask-ai-sentence"></p>
+<p id="ask-ai-status" role="status"></p>
+<div class="ask-ai-actions"><button id="ask-ai-copy">プロンプトをもう一度コピー</button><a id="ask-ai-open" target="_blank" rel="noopener">AIを開く</a></div>
+<details id="ask-ai-prompt-box"><summary>プロンプトを見る</summary><textarea id="ask-ai-prompt" readonly rows="10"></textarea></details>
+<h3>AIの答えを貼り付ける</h3>
+<p class="hint">AIの答えを最後まで全部コピーして貼り付け、「変更案を読み取る」を押してください。答えの最後の【カードの変更案】を読み取ります。</p>
+<textarea id="ask-ai-reply" rows="6" aria-label="AIの答え"></textarea>
+<button id="ask-ai-read">変更案を読み取る</button>
+<div id="ask-ai-proposals"></div>
+<div class="import-actions"><button id="ask-ai-apply-all" hidden>残りをまとめて反映</button><button id="ask-ai-close">閉じる</button></div>
 </div></section>
 <!-- ブックマーク一覧の画面。本の設定の「この本のブックマーク…」では読んでいる本の分だけ、リーディングリスト一覧の
      「すべての本のブックマーク…」ではすべての本の分を本ごとに並べる。押すとその文へ移動する。メモの記入と削除もここで行う。中身は JS が #bookmark-list に描く。同期中はDriveで同期する -->

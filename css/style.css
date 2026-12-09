@@ -127,6 +127,28 @@ h1 {
   font-size: 13px;
   line-height: 1;
 }
+/* 「AIに聞く」ボタン：コピーボタンの右に、同じ高さ・同じ見た目で並べる */
+.ask-ai {
+  position: absolute;
+  left: 35px; /* コピーボタン（左7px・幅22px）の右に、6px空けて */
+  bottom: 5px;
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--card);
+  color: var(--muted);
+  font:
+    600 11px/20px system-ui,
+    sans-serif;
+  cursor: pointer;
+}
+/* 見た目は小さいまま、指で押せる範囲を周りに広げる（コピーボタンと同じ） */
+.ask-ai::before {
+  content: "";
+  position: absolute;
+  inset: -2px -4px -5px;
+}
 /* クリップボードの機能が使えないときに、コピーのために一瞬だけ置く入力欄（画面の外に置いて見せない） */
 .copy-buffer {
   position: fixed;
@@ -803,6 +825,109 @@ a.word {
 }
 /* ---- 取り込みの画面（画面全体に重ねて開く） ---- */
 /* ---- ⊕⊖の画像の画面 ---- */
+/* ---- AIに聞く：答えの貼り戻しの画面 ---- */
+#ask-ai {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  overflow: auto;
+  background: var(--bg);
+  padding-top: env(safe-area-inset-top, 0px);
+}
+#ask-ai[hidden] {
+  display: none;
+}
+.ask-ai-sentence {
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  border-left: 3px solid var(--accent);
+  background: var(--card);
+  font-family: Georgia, "Times New Roman", serif;
+}
+#ask-ai-status {
+  min-height: 1.5em;
+  color: var(--accent);
+}
+.ask-ai-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0;
+}
+/* ボタンと、ボタンの形のリンク（AIのページを開く） */
+#ask-ai-copy,
+#ask-ai-open,
+#ask-ai-read,
+.ask-ai-apply {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  text-decoration: none;
+  cursor: pointer;
+}
+#ask-ai-open[hidden] {
+  display: none;
+}
+#ask-ai-read {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--card);
+  font-weight: 600;
+}
+.sheet h3 {
+  margin: 16px 0 4px;
+  font-size: 15px;
+}
+/* AIの答えは日本語の文章なので、ふつうの文字で書く（取り込みの欄は表なので等幅のまま） */
+.sheet #ask-ai-reply {
+  font:
+    14px/1.6 system-ui,
+    sans-serif;
+}
+/* 変更案の1つ：見出し、今の内容、案、反映のボタン */
+.ask-ai-proposal {
+  margin: 12px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+}
+.ask-ai-proposal h4 {
+  margin: 0 0 6px;
+  font-size: 15px;
+}
+.ask-ai-label {
+  margin: 6px 0 2px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.ask-ai-current,
+.ask-ai-new {
+  margin: 0;
+  white-space: pre-wrap; /* 改行をそのまま見せる */
+  overflow-wrap: anywhere;
+}
+.ask-ai-current {
+  color: var(--muted);
+}
+.ask-ai-new {
+  padding-left: 8px;
+  border-left: 3px solid var(--accent);
+}
+.ask-ai-apply {
+  margin-top: 8px;
+}
+.ask-ai-apply:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
 /* ---- ブックマーク一覧の画面 ---- */
 #bookmarks {
   position: fixed;

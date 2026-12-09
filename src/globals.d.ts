@@ -23,7 +23,8 @@ interface Window {
       typeof import('./sync.js') &
       typeof import('./history.js') &
       typeof import('./icons.js') &
-      typeof import('./bookmarks.js');
+      typeof import('./bookmarks.js') &
+      typeof import('./ask.js');
   };
 }
 

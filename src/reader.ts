@@ -1,7 +1,17 @@
 // 本の画面：描画、分割・ドラッグ・再結合、元に戻す・やり直す、ページめくり、検索モード、効果音、設定
+import { askAi } from './ask.js';
 import { bookmarkOf, goToPendingBookmark, toggleBookmark, updateBookmarkMarks } from './bookmarks.js';
 import { pushLayer } from './history.js';
-import { CARD_MAX_CHARS, INDEX_SEPARATOR, customIcons, settings, ST, limitDepths, saveBook } from './state.js';
+import {
+  CARD_MAX_CHARS,
+  INDEX_SEPARATOR,
+  customIcons,
+  isAiService,
+  settings,
+  ST,
+  limitDepths,
+  saveBook,
+} from './state.js';
 import { schedulePush } from './sync.js';
 import type { Press, Sentence, UndoEntry } from './types.js';
 import { $, listEl, escapeHtml } from './util.js';
@@ -46,7 +56,7 @@ const COPY_ICON =
 export const SETTINGS_KEY = 'slr-opt';
 
 /** 保存された設定の形（保存データやほかのタブから来るため、値は確かめてから使う） */
-type SavedSettings = { snd?: unknown; fx?: unknown; ind?: unknown; fs?: unknown };
+type SavedSettings = { snd?: unknown; fx?: unknown; ind?: unknown; fs?: unknown; ai?: unknown };
 
 // ---- 最後に読んだ文 ----
 
@@ -144,8 +154,9 @@ const cardEditOf = (i: number) => {
   return edit && edit.index === i && edit.text === ST.sentences[i]?.text ? edit : null;
 };
 /** カードの見出し（列の見出し。最後尾は「メモ」） */
-const cardHeading = (x: Sentence, page: number) =>
-  isMemoPage(x, page) ? 'メモ' : ST.cfg.head[page - 1] || '列' + page;
+const cardHeading = (x: Sentence, page: number) => (isMemoPage(x, page) ? 'メモ' : columnHeading(page - 1));
+/** 表示用の列（k 番目。0から）の見出し（見出しがなければ「列1」など） */
+export const columnHeading = (k: number) => ST.cfg.head[k] || '列' + (k + 1);
 /** カードの中身（表示用の列の値、またはメモ） */
 const cardValue = (x: Sentence, page: number) => (isMemoPage(x, page) ? x.memo : x.columns[page - 1] || '');
 
@@ -230,19 +241,25 @@ const bookmarkButtonHtml = (i: number) => {
 };
 /** 文の左下に置く、英文をコピーするボタン（折りたたみ・展開・ページめくり中のどれでも、コピーするのは英文） */
 const copyButtonHtml = (i: number) =>
-  `<button class="copy-sentence" type="button" data-sentence="${i}" aria-label="英文をコピー" title="英文をコピー">${COPY_ICON}</button>`;
+  `<button class="copy-sentence" type="button" data-sentence="${i}" aria-label="英文をコピー" title="英文をコピー">${COPY_ICON}</button>` +
+  // コピーボタンの右：AIに渡すプロンプトをコピーして、AIのページを開く（ask.ts）
+  `<button class="ask-ai" type="button" data-sentence="${i}" aria-label="AIに聞く（プロンプトをコピー）" title="AIに聞く（プロンプトをコピー）">AI</button>`;
 /** インデックスの列の見出し（古いデータには見出しがないので、1列の「ID」とする） */
 const indexNames = () => ST.cfg.idxHead || (ST.cfg.id >= 0 ? ['ID'] : []);
+/** 文のインデックスの [値, 列名] の並び（値が空の列は除く） */
+export const indexPairs = (x: Sentence): [string, string][] => {
+  const names = indexNames();
+  return x.id
+    .split(INDEX_SEPARATOR)
+    .map((value, j): [string, string] => [value.trim(), names[j] || 'インデックス'])
+    .filter(([value]) => value);
+};
 /**
  * 文の左上に小さく出すインデックス（例「2 - 15」）。値が空の列は出さない。
  * マウスを乗せる・タップすると、列名（例「章 - 番号」）を出す（data-names の文字をCSSで表示する）
  */
 export const indexHtml = (x: Sentence) => {
-  const names = indexNames(),
-    pairs = x.id
-      .split(INDEX_SEPARATOR)
-      .map((value, j) => [value.trim(), names[j] || 'インデックス'])
-      .filter(([value]) => value);
+  const pairs = indexPairs(x);
   if (!pairs.length) return '';
   const values = pairs.map(p => p[0]).join(' - '),
     columnNames = pairs.map(p => p[1]).join(' - ');
@@ -297,6 +314,7 @@ function focusTarget(active: HTMLElement) {
   if (active.classList.contains('card-editor')) return '.card-editor';
   if (active.classList.contains('card-edit')) return '.card-edit';
   if (active.classList.contains('copy-sentence')) return '.copy-sentence';
+  if (active.classList.contains('ask-ai')) return '.ask-ai';
   if (active.classList.contains('bookmark-button')) return '.bookmark-button';
   return null;
 }
@@ -614,6 +632,7 @@ export function saveSettings() {
     fx: settings.effect,
     ind: settings.indent,
     fs: settings.fontSize,
+    ai: settings.aiService,
   };
   try {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(saved));
@@ -639,10 +658,13 @@ export function applySettings(saved: SavedSettings | null | undefined) {
   settings.effect = o.fx !== false;
   setIndent(inRange(o.ind, 12, 48, 24));
   setFontSize(inRange(o.fs, 14, 32, 18));
+  // 開くAIのページ：知らない値（壊れた値・選択肢からなくなったAI）は既定の Claude にする
+  settings.aiService = isAiService(o.ai) ? o.ai : 'claude';
   $('#setting-sound').checked = settings.sound;
   $('#setting-effect').checked = settings.effect;
   $('#setting-indent').value = String(settings.indent);
   $('#setting-font-size').value = String(settings.fontSize);
+  $('#setting-ai-service').value = settings.aiService;
 }
 /** 保存された設定を読み込んで当てはめる（読めなければ既定値） */
 function loadSettings() {
@@ -665,6 +687,12 @@ function onListClick(e: MouseEvent) {
   const bookmark = target.closest<HTMLElement>('.bookmark-button');
   if (bookmark) {
     toggleBookmark(+bookmark.dataset.sentence!);
+    return;
+  }
+  // AIに聞く：プロンプトをコピーして、AIのページを開く
+  const ask = target.closest<HTMLElement>('.ask-ai');
+  if (ask) {
+    askAi(+ask.dataset.sentence!);
     return;
   }
   // コピーボタン：その文の英文をクリップボードへ
@@ -733,7 +761,13 @@ export async function copyText(text: string): Promise<void> {
     await navigator.clipboard.writeText(text);
     return;
   } catch (e) {}
-  // 画面の外に置いた入力欄の文字を選んでコピーする（コピーしたら、すぐ取り除く。フォーカスも元に戻す）
+  if (!copyBySelection(text)) throw new Error('copy failed');
+}
+/**
+ * 選択してコピーする昔の方法（すぐに結果が分かる。コピーできたら true）。
+ * 画面の外に置いた入力欄の文字を選んでコピーし、すぐ取り除く。フォーカスも元に戻す
+ */
+export function copyBySelection(text: string): boolean {
   const area = document.createElement('textarea'),
     active = document.activeElement as HTMLElement | null;
   area.value = text;
@@ -741,13 +775,14 @@ export async function copyText(text: string): Promise<void> {
   area.className = 'copy-buffer';
   document.body.append(area);
   area.select();
+  area.setSelectionRange(0, text.length); // iPhone では select() だけでは全部が選ばれないため
   let copied = false;
   try {
     copied = document.execCommand('copy');
   } catch (e) {}
   area.remove();
   active?.focus();
-  if (!copied) throw new Error('copy failed');
+  return copied;
 }
 /** コピーボタンを押したとき：英文をコピーし、ボタンを少しのあいだ「済み」の見た目にして、画面の下でも知らせる */
 async function copySentence(button: HTMLButtonElement) {
@@ -857,6 +892,11 @@ function initSettingsPanel() {
   loadSettings();
   $('#setting-sound').onchange = () => {
     settings.sound = $('#setting-sound').checked;
+    saveSettings();
+  };
+  $('#setting-ai-service').onchange = () => {
+    const value = $('#setting-ai-service').value;
+    if (isAiService(value)) settings.aiService = value;
     saveSettings();
   };
   $('#setting-effect').onchange = () => {
