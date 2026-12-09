@@ -102,6 +102,8 @@ test('プロンプト：前5文と後ろ2文は英文と和訳（最初のカー
   expect(prompt).toContain('3. 専門用語の誤訳');
   expect(prompt).toContain('「英語 = 日本語」の形で1行ずつ');
   expect(prompt.indexOf('3. 専門用語の誤訳')).toBeLessThan(prompt.indexOf('4. 最後に、カードの変更案'));
+  // 専門用語の対応は、メモに追加する案にも「英語 = 日本語」の形のまま入れてもらう（貼り戻すとメモに残る）
+  expect(prompt).toMatch(/「■メモに追加」には、[^\n]*専門用語の対応[^\n]*「英語 = 日本語」の形のまま/);
 
   // 本の最初の文：前の文はなく、後ろの2文だけ
   const first = await app.run(S => S.fn.buildPrompt(0));
