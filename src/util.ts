@@ -28,6 +28,11 @@ interface Static {
   '#setting-font-size': HTMLInputElement;
   '#setting-ai-service': HTMLSelectElement;
   '#import-excel-choice': HTMLLabelElement;
+  '#import-missing': HTMLFieldSetElement;
+  '#import-missing-title': HTMLLegendElement;
+  '#import-missing-list': HTMLUListElement;
+  '#import-missing-keep': HTMLInputElement;
+  '#import-missing-remove': HTMLInputElement;
   '#import-excel-sheet': HTMLSelectElement;
   '#ask-ai': HTMLElement;
   '#ask-ai-sentence': HTMLParagraphElement;

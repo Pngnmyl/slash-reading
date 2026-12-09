@@ -307,6 +307,8 @@ export interface Plan {
   book: string | null;
   /** 読み込んだときの取り込み時刻 */
   importedAt: number;
+  /** 取り込み直しで、表にない文（今の本の並び順）。反映するとき、残すか消すかを選べる */
+  missing: Sentence[];
 }
 
 /** Driveファイルの取得口 */

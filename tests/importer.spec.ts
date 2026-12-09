@@ -19,7 +19,7 @@ test.describe('貼り付け', () => {
     await expect(app.page.locator('#import-preview tr')).toHaveCount(4);
     await app.page.locator('#import-read').click();
     await expect(app.page.locator('#import-summary')).toHaveText(
-      '3文を読み込みます（新規3・変更0（状態を破棄）・削除0・維持0）',
+      '3文を読み込みます（新規3・変更0（状態を破棄）・表にない0・維持0）',
     );
     await app.page.locator('#import-apply').click();
     await expect(app.page.locator('#book')).toBeVisible();
@@ -301,8 +301,10 @@ test('取り込み直し：IDが同じで英文も同じ文は分割と展開を
     );
   await app.page.locator('#import-read').click();
   await expect(app.page.locator('#import-summary')).toHaveText(
-    '3文を読み込みます（新規1・変更1（状態を破棄）・削除1・維持1）',
+    '3文を読み込みます（新規1・変更1（状態を破棄）・表にない1・維持1）',
   );
+  // 表にない文（3）は、選べば本から消せる
+  await app.page.locator('#import-missing input[value="remove"]').check();
   await app.page.locator('#import-apply').click();
   await expect(app.page.locator('#import')).toBeHidden();
   expect(await app.state(0)).toEqual({
@@ -319,6 +321,85 @@ test('取り込み直し：IDが同じで英文も同じ文は分割と展開を
   await expect(app.page.locator('#undo')).toBeDisabled();
   await app.backToList();
   await expect(app.row('取り込み直し')).toContainText('3文');
+});
+
+test.describe('表にない文（取り込み直しで、表から行が消えていたとき）', () => {
+  /** ID 1〜5 の本を作り、3文目を分割してメモを書いておく */
+  async function makeBook(app: App) {
+    const rows = [1, 2, 3, 4, 5].map(n => `${n}\tSentence number ${n} is here.\t訳${n}`);
+    await app.importNew('欠けた表', 'ID\tEnglish\t和訳\n' + rows.join('\n'), { header: true });
+    await app.expand(2);
+    await app.split(2, 2);
+    await app.run(S => {
+      S.st.sentences[2].memo = '3文目のメモ';
+    });
+  }
+  /** 取り込み設定を開き、表を貼り付けて読み込む（反映はしない） */
+  async function reimport(app: App, ids: number[]) {
+    await app.page.locator('#settings-button').click();
+    await app.page.locator('#open-import-settings').click();
+    const rows = ids.map(n => `${n}\tSentence number ${n} is here.\t訳${n}（表）`);
+    await app.page.locator('#import-text').fill('ID\tEnglish\t和訳\n' + rows.join('\n'));
+    await app.page.locator('#import-read').click();
+  }
+  const texts = (app: App) =>
+    app.run(S => S.st.sentences.map(x => x.text.replace(/Sentence number (\d+) is here\./, '$1')));
+
+  test('表にない文があれば知らせる。既定は「そのまま残す」で、元の並びの位置に残し、分割やメモも残す', async ({
+    app,
+  }) => {
+    await makeBook(app);
+    // 3と5を消し、6を足した表
+    await reimport(app, [1, 2, 4, 6]);
+    await expect(app.page.locator('#import-summary')).toHaveText(
+      '4文を読み込みます（新規1・変更0（状態を破棄）・表にない2・維持3）',
+    );
+    const missing = app.page.locator('#import-missing');
+    await expect(missing).toBeVisible();
+    await expect(missing).toContainText('表にない文が2文あります');
+    await expect(missing).toContainText('[3] Sentence number 3 is here.');
+    await expect(missing).toContainText('[5] Sentence number 5 is here.');
+    await expect(missing.locator('input[value="keep"]')).toBeChecked();
+    await expect(missing.locator('input[value="remove"]')).not.toBeChecked();
+    await app.page.locator('#import-apply').click();
+    await expect(app.page.locator('#import')).toBeHidden();
+    // 3は2の後ろ、5は4の後ろ（元の並びの位置）。6は表のとおり最後
+    expect(await texts(app)).toEqual(['1', '2', '3', '4', '5', '6']);
+    // 残した文は、分割・展開・メモ・カードをそのまま持つ
+    expect(await app.blocks(2)).toEqual([
+      [0, 2, 0],
+      [2, 5, 1],
+    ]);
+    expect(await app.run(S => [S.st.sentences[2].memo, S.st.sentences[2].columns])).toEqual(['3文目のメモ', ['訳3']]);
+    // 表にある文は、表の内容になる
+    expect(await app.run(S => S.st.sentences[1].columns)).toEqual(['訳2（表）']);
+    await app.backToList();
+    await expect(app.row('欠けた表')).toContainText('6文');
+  });
+
+  test('「本から消す」を選ぶと、表にない文を消す', async ({ app }) => {
+    await makeBook(app);
+    await reimport(app, [1, 2, 4, 6]);
+    await app.page.locator('#import-missing input[value="remove"]').check();
+    await app.page.locator('#import-apply').click();
+    expect(await texts(app)).toEqual(['1', '2', '4', '6']);
+  });
+
+  test('先頭の文が表にないときは、先頭に残す。表にない文がなければ、選ぶ欄は出さない', async ({ app }) => {
+    await makeBook(app);
+    await reimport(app, [2, 3, 4, 5]);
+    await app.page.locator('#import-apply').click();
+    expect(await texts(app)).toEqual(['1', '2', '3', '4', '5']);
+    await reimport(app, [1, 2, 3, 4, 5]);
+    await expect(app.page.locator('#import-missing')).toBeHidden();
+  });
+
+  test('新しいリーディングリストの取り込みでは、選ぶ欄は出さない', async ({ app }) => {
+    await app.page.locator('#new-import').click();
+    await app.page.locator('#import-text').fill('First sentence is here.\nSecond sentence is here.');
+    await app.page.locator('#import-read').click();
+    await expect(app.page.locator('#import-missing')).toBeHidden();
+  });
 });
 
 test.describe('インデックスでの照合（取り込み直し）', () => {
@@ -341,7 +422,7 @@ test.describe('インデックスでの照合（取り込み直し）', () => {
     await app.split(1, 2);
     await reimport(app, [rows[0], rows[2], rows[1]].join('\n'));
     await expect(app.page.locator('#import-summary')).toHaveText(
-      '2文を読み込みます（新規0・変更0（状態を破棄）・削除0・維持2）',
+      '2文を読み込みます（新規0・変更0（状態を破棄）・表にない0・維持2）',
     );
     await app.page.locator('#import-apply').click();
     expect(await app.state(0)).toMatchObject({
@@ -383,7 +464,7 @@ test.describe('インデックスでの照合（取り込み直し）', () => {
       ].join('\n'),
     );
     await expect(app.page.locator('#import-summary')).toHaveText(
-      '3文を読み込みます（新規0・変更1（状態を破棄）・削除0・維持2）',
+      '3文を読み込みます（新規0・変更1（状態を破棄）・表にない0・維持2）',
     );
     await app.page.locator('#import-apply').click();
     expect((await app.blocks(0)).length).toBe(2);
@@ -421,6 +502,7 @@ test('読み込んだあとに、ほかのタブで同じ本が取り込み直�
   await tab.page.locator('#open-import-settings').click();
   await tab.page.locator('#import-text').fill('Newer import from the other tab.');
   await tab.page.locator('#import-read').click();
+  await tab.page.locator('#import-missing-remove').check(); // 表にない元の2文は消す（既定は残す）
   await tab.page.locator('#import-apply').click();
   await expect.poll(() => app.run(S => S.st.sentences.map(x => x.text))).toEqual(['Newer import from the other tab.']);
   // タブ1：古い読み込みを反映しようとしても、反映しない

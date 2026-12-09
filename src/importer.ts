@@ -3,7 +3,7 @@ import { ExcelFormatError, readXlsx, type ExcelSheet } from './excel.js';
 import { SUPERSEDED, sheetsGet, showLoginState, getToken } from './google.js';
 import { pushLayer } from './history.js';
 import { openBook, saveItems, showBookTitle } from './library.js';
-import { render } from './reader.js';
+import { indexPairs, render } from './reader.js';
 import { INDEX_SEPARATOR, ST, makeSentence, saveBook } from './state.js';
 import { $, escapeHtml } from './util.js';
 import type { PlanRow, Sentence, SheetSrc } from './types.js';
@@ -103,6 +103,7 @@ export function resetImport() {
   $('#import-delimiter-hint').textContent = '';
   $('#import-summary').textContent = '';
   $('#import-apply').hidden = true;
+  showMissing([]);
   forgetExcel();
 }
 /** 英語らしい列（「単語 単語」を含む行がいちばん多い列）を、英文の列と見なす */
@@ -126,6 +127,7 @@ function guessIndexColumns(header: string[], columns: number[], english: number)
 export function readImportText() {
   ST.importPlan = null;
   $('#import-apply').hidden = true;
+  showMissing([]);
   $('#import-summary').textContent = '';
   // 区切り文字の欄：''＝自動で判定、'n'＝区切りなし、それ以外はその文字
   const chosen = $('#import-delimiter').value,
@@ -188,6 +190,48 @@ const indexOf = (r: string[], index: number[]) => {
   const values = index.map(j => (r[j] || '').trim());
   return values.some(v => v) ? values.join(INDEX_SEPARATOR) : '';
 };
+/** 表にない文の一覧に、名前を出す数（多いときは「ほか○文」とまとめる） */
+const MISSING_LIST_MAX = 5;
+/**
+ * 表にない文（取り込み直しで、表から行が消えていた文）を知らせ、残すか消すかを選ぶ欄を出す（なければ隠す）。
+ * 既定は「そのまま残す」（表の行をうっかり消したときに、分割やメモをなくさないように）
+ */
+function showMissing(missing: Sentence[]) {
+  $('#import-missing').hidden = !missing.length;
+  $('#import-missing-keep').checked = true;
+  if (!missing.length) return;
+  $('#import-missing-title').textContent = `表にない文が${missing.length}文あります`;
+  const label = (x: Sentence) =>
+    indexPairs(x)
+      .map(([value]) => value)
+      .join(' - ');
+  $('#import-missing-list').innerHTML =
+    missing
+      .slice(0, MISSING_LIST_MAX)
+      .map(x => `<li>${escapeHtml((label(x) ? `[${label(x)}] ` : '') + x.text)}</li>`)
+      .join('') + (missing.length > MISSING_LIST_MAX ? `<li>ほか${missing.length - MISSING_LIST_MAX}文</li>` : '');
+}
+/**
+ * 表にない文を、取り込み直した並びの中の元の位置に戻す：元の本で、その文より前にあって表にもある文のすぐ後ろ。
+ * そういう文がなければ（本の先頭の文など）先頭に置く。表にない文が続いていれば、元の順のまま並べる
+ */
+function keepMissing(result: Sentence[], rows: PlanRow[], before: Sentence[], missing: Sentence[]): Sentence[] {
+  // 元の本の文 → 取り込み直した並びでの位置（英文が変わった文も、同じ位置の文として数える）
+  const positionOf = new Map<Sentence, number>();
+  rows.forEach((r, k) => {
+    if (r.old) positionOf.set(r.old, k);
+  });
+  const isMissing = new Set(missing),
+    after = new Map<number, Sentence[]>(); // 位置 → その後ろに戻す文（-1 は先頭）
+  let last = -1;
+  for (const x of before) {
+    if (isMissing.has(x)) after.set(last, [...(after.get(last) ?? []), x]);
+    else if (positionOf.has(x)) last = positionOf.get(x)!;
+  }
+  const merged = [...(after.get(-1) ?? [])];
+  result.forEach((s, k) => merged.push(s, ...(after.get(k) ?? [])));
+  return merged;
+}
 /** 列の割り当てに従って表を文に変え、今の本と照らし合わせて、反映の内容（件数）を表示する */
 export function planImport() {
   if (!ST.importRows.length) {
@@ -231,6 +275,7 @@ export function planImport() {
   if (!rows.length) {
     ST.importPlan = null;
     $('#import-apply').hidden = true;
+    showMissing([]);
     $('#import-summary').textContent =
       '英文が1文も見つかりません。「英文の列」の選択と、「1行目は見出し」を確認してください。';
     return;
@@ -249,10 +294,12 @@ export function planImport() {
     isNew: ST.importingNew,
     book: ST.importingNew ? null : ST.curBook,
     importedAt: ST.importedAt,
+    // 表に対応する行がなかった今の本の文（Map は入れた順に並ぶので、今の本の並び順のまま）
+    missing: [...current.values()],
   };
-  const removed = current.size;
   $('#import-summary').textContent =
-    `${rows.length}文を読み込みます（新規${added}・変更${changed}（状態を破棄）・削除${removed}・維持${kept}）`;
+    `${rows.length}文を読み込みます（新規${added}・変更${changed}（状態を破棄）・表にない${current.size}・維持${kept}）`;
+  showMissing(ST.importPlan.missing);
   $('#import-apply').hidden = false;
 }
 /** 読み込んだ内容を反映する（新しいリーディングリストを作る、または今の本を取り込み直す） */
@@ -299,7 +346,7 @@ export function applyImport() {
   // 取り込み直し：英文が同じ文は、分割と展開の状態とメモを引き継ぐ。
   // 書き換えたカード（表示用の列）も、列の見出しが同じなら残す（表の内容より、自分で直した内容を優先する）
   const sameHeadings = JSON.stringify(plan.cfg.head) === JSON.stringify(ST.cfg.head);
-  ST.sentences = plan.rows.map(r => {
+  const imported = plan.rows.map(r => {
     const s = makeSentence(r);
     if (r.old && r.old.text === r.t) {
       s.blocks = r.old.blocks;
@@ -313,6 +360,10 @@ export function applyImport() {
     }
     return s;
   });
+  // 表にない文：「そのまま残す」（既定）なら、分割・メモなども含めてそのまま、元の位置に戻す
+  ST.sentences = $('#import-missing-remove').checked
+    ? imported
+    : keepMissing(imported, plan.rows, ST.sentences, plan.missing);
   ST.cfg = plan.cfg;
   ST.importedAt = Date.now();
   ST.undoStack = [];
@@ -583,6 +634,7 @@ export function init() {
     }
     $('#import-apply').hidden = true;
     ST.importPlan = null;
+    showMissing([]); // 読み込み直すまで、表にない文の欄も古い結果なので隠す
   };
   $('#import-read').onclick = planImport;
   $('#import-apply').onclick = applyImport;

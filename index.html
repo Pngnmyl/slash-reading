@@ -135,6 +135,12 @@
 <div id="import-columns"></div>
 <div id="import-preview"></div>
 <p id="import-summary" role="status"></p>
+<!-- 取り込み直しで、表にない文（表から行が消えていた文）があるときだけ出す。既定は「そのまま残す」（importer.ts の showMissing） -->
+<fieldset id="import-missing" hidden><legend id="import-missing-title"></legend>
+<ul id="import-missing-list"></ul>
+<label><input type="radio" name="import-missing" id="import-missing-keep" value="keep" checked> そのまま残す（元の位置に残し、分割やメモもそのまま）</label>
+<label><input type="radio" name="import-missing" id="import-missing-remove" value="remove"> 本から消す</label>
+</fieldset>
 <div class="import-actions"><button id="import-read">読み込み</button><button id="import-apply" hidden>反映する</button><button id="import-rename" hidden>名前を保存</button><button id="import-close">閉じる</button></div>
 </div></section>
 <!-- 本の画面の下に固定するツールバー -->
