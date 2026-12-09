@@ -1,4 +1,4 @@
-// AIに聞くのテスト：コピーボタンの右のボタン、AIに渡すプロンプト（前後5文・対象の文の詳しい情報・答え方の指示）、
+// AIに聞くのテスト：コピーボタンの右のボタン、AIに渡すプロンプト（前5文と後ろ2文・対象の文の詳しい情報・答え方の指示）、
 // AIのチャットのページを開く（設定で選ぶ。「なし」はコピーだけ）、AIの答えの貼り戻し（変更案の読み取りと反映）
 import { test, expect, type App } from './helpers';
 
@@ -62,7 +62,7 @@ test('コピーボタンの右の「AIに聞く」で、プロンプトをコピ
   await expect(sheet(app)).toBeHidden();
 });
 
-test('プロンプト：前後5文は英文と和訳（最初のカード）だけ。対象の文はインデックス・区切り・全部のカード・メモ', async ({
+test('プロンプト：前5文と後ろ2文は英文と和訳（最初のカード）だけ。対象の文はインデックス・区切り・全部のカード・メモ', async ({
   app,
 }) => {
   await importBook(app);
@@ -73,10 +73,11 @@ test('プロンプト：前後5文は英文と和訳（最初のカード）だ�
     S.st.sentences[6].memo = '前に書いたメモ';
   });
   const prompt = await app.run(S => S.fn.buildPrompt(6));
-  // 前後5文：2〜12文目（1文目と13文目は入れない）
-  for (let n = 2; n <= 12; n++) expect(prompt).toContain(`[${n}] Sentence number ${n} is here.`);
+  // 前5文と後ろ2文：2〜9文目（1文目と10文目からは入れない）。指示語や話の流れは前の文で決まることが多いので、前を多くする
+  for (let n = 2; n <= 9; n++) expect(prompt).toContain(`[${n}] Sentence number ${n} is here.`);
   expect(prompt).not.toContain('Sentence number 1 is here.');
-  expect(prompt).not.toContain('Sentence number 13 is here.');
+  expect(prompt).not.toContain('Sentence number 10 is here.');
+  expect(prompt).toContain('対象の文の前5文と後ろ2文');
   // 前後の文は、和訳（最初のカード）だけ。語句やメモは入れない
   expect(prompt).toContain('  和訳：訳2');
   expect(prompt).not.toContain('語句：語2');
@@ -98,10 +99,14 @@ test('プロンプト：前後5文は英文と和訳（最初のカード）だ�
   expect(prompt).toContain('【ここまで】');
   expect(prompt).toContain('「和訳」「語句」');
 
-  // 本の最初の文：前の文はなく、後ろの5文だけ
+  // 本の最初の文：前の文はなく、後ろの2文だけ
   const first = await app.run(S => S.fn.buildPrompt(0));
-  for (let n = 2; n <= 6; n++) expect(first).toContain(`[${n}] Sentence number ${n} is here.`);
-  expect(first).not.toContain('Sentence number 7 is here.');
+  for (let n = 2; n <= 3; n++) expect(first).toContain(`[${n}] Sentence number ${n} is here.`);
+  expect(first).not.toContain('Sentence number 4 is here.');
+  // 本の最後の文：後ろの文はなく、前の5文だけ
+  const end = await app.run(S => S.fn.buildPrompt(12));
+  for (let n = 8; n <= 13; n++) expect(end).toContain(`[${n}] Sentence number ${n} is here.`);
+  expect(end).not.toContain('Sentence number 7 is here.');
   // メモがなく、分割もしていない文
   expect(first).toContain('メモ：（なし）');
   expect(first).not.toContain('区切り：');

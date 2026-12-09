@@ -3,7 +3,7 @@
 // 今の内容と並べて見せる。「反映」を押すと、カードの書き換え（reader.ts）と同じ形で保存・同期する。
 //
 // ・AIには直接つながない（APIキーも料金設定も要らず、ふだん使っているAIのチャットにそのまま貼れる）
-// ・プロンプトに入れるのは、前後5文の英文と和訳（最初のカード）、対象の文のインデックス・区切り・全部のカード・メモ
+// ・プロンプトに入れるのは、前5文と後ろ2文の英文と和訳（最初のカード）、対象の文のインデックス・区切り・全部のカード・メモ
 // ・メモは置き換えず、解説を書き足す（AIの答えで、今までのメモが消えないように）
 import { pushLayer } from './history.js';
 import { findItem } from './library.js';
@@ -12,8 +12,13 @@ import { AI_SERVICES, CARD_MAX_CHARS, ST, settings } from './state.js';
 import type { Sentence } from './types.js';
 import { $, escapeHtml } from './util.js';
 
-/** プロンプトに入れる、対象の文の前と後ろの文の数（それぞれ） */
-export const CONTEXT_SENTENCES = 5;
+/**
+ * プロンプトに入れる、対象の文の前と後ろの文の数。
+ * 指示語（it・this など）や省略、話の流れは前の文で決まることが多いので、前を多くする。
+ * 後ろの文は「as follows」のように先を指す表現のときに役立つ程度なので、少なくしてプロンプトを短く保つ
+ */
+export const CONTEXT_BEFORE = 5;
+export const CONTEXT_AFTER = 2;
 /** AIの答えの中の、変更案のかたまりの始まりと終わりの印 */
 export const CHANGES_START = '【カードの変更案】';
 export const CHANGES_END = '【ここまで】';
@@ -53,12 +58,12 @@ const indentLines = (text: string, indent: string) => text.replace(/\n/g, '\n' +
 
 /**
  * i 番目の文について、AIに渡すプロンプトを作る。
- * 文脈（前後5文の英文と和訳）、対象の文の詳しい情報、答え方の指示（和訳・ポイント解説・変更案の形）の順に並べる
+ * 文脈（前5文と後ろ2文の英文と和訳）、対象の文の詳しい情報、答え方の指示（和訳・ポイント解説・変更案の形）の順に並べる
  */
 export function buildPrompt(i: number): string {
   const x = ST.sentences[i],
-    first = Math.max(0, i - CONTEXT_SENTENCES),
-    last = Math.min(ST.sentences.length - 1, i + CONTEXT_SENTENCES),
+    first = Math.max(0, i - CONTEXT_BEFORE),
+    last = Math.min(ST.sentences.length - 1, i + CONTEXT_AFTER),
     headings = x.columns.map((_, k) => columnHeading(k)),
     bookName = (ST.curBook && findItem(ST.curBook)?.name) || '';
   // 文脈：英文と、和訳（最初のカード）だけ。対象の文には印を付ける
@@ -92,7 +97,7 @@ export function buildPrompt(i: number): string {
     'あなたは英文読解の先生です。スラッシュリーディング（意味のまとまりごとに区切って読む方法）で英文を読んでいる学習者を手伝ってください。',
     bookName ? `教材：${bookName}` : '',
     '',
-    `## 文脈（対象の文と、その前後${CONTEXT_SENTENCES}文。英文と${headings[0] ?? '和訳'}）`,
+    `## 文脈（対象の文の前${CONTEXT_BEFORE}文と後ろ${CONTEXT_AFTER}文。英文と${headings[0] ?? '和訳'}）`,
     ...context,
     '',
     '## 対象の文の詳しい情報',
