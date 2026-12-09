@@ -126,7 +126,9 @@
 <p id="sheet-message" role="status"></p></fieldset>
 <label id="import-name-label">リーディングリストの名前<input type="text" id="import-name" placeholder="例：英文リーディング 第1章"></label>
 <textarea id="import-text" rows="5" placeholder="ここに貼り付け" aria-label="貼り付け欄（スプレッドシートの範囲やCSVの内容）"></textarea>
-<label>ファイルから読み込む<input type="file" id="import-file" accept=".csv,.tsv,.txt"></label>
+<label>ファイルから読み込む（CSV・TSV・テキスト・Excel）<input type="file" id="import-file" accept=".csv,.tsv,.txt,.xlsx,.xlsm,.xls"></label>
+<!-- Excel のファイルにシートが2つ以上あるときだけ出す（最初は、保存したときに開いていたシート） -->
+<label id="import-excel-choice" hidden>Excelのシート<select id="import-excel-sheet"></select></label>
 <label>区切り文字<select id="import-delimiter"><option value="">自動</option><option value="&#9;">タブ</option><option value=",">カンマ</option><option value="n">なし（1行が1文）</option></select></label>
 <p id="import-delimiter-hint" class="hint" role="status"></p>
 <label><input type="checkbox" id="import-header" checked> 1行目は見出し</label>

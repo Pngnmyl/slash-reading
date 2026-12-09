@@ -27,6 +27,8 @@ interface Static {
   '#setting-indent': HTMLInputElement;
   '#setting-font-size': HTMLInputElement;
   '#setting-ai-service': HTMLSelectElement;
+  '#import-excel-choice': HTMLLabelElement;
+  '#import-excel-sheet': HTMLSelectElement;
   '#ask-ai': HTMLElement;
   '#ask-ai-sentence': HTMLParagraphElement;
   '#ask-ai-status': HTMLParagraphElement;

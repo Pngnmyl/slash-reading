@@ -1256,6 +1256,10 @@ a.word {
   display: block;
   padding: 4px 0;
 }
+/* 上の display:block が hidden 属性の非表示より強いので、隠す欄は改めて消す（Excel のシートを選ぶ欄など） */
+.sheet label[hidden] {
+  display: none;
+}
 .sheet select {
   margin-left: 8px;
   max-width: 60%;

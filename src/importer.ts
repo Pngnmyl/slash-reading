@@ -1,4 +1,5 @@
 // 取り込み：貼り付け・ファイル・スプレッドシートの読み込み、区切りと文字コードの判定、列の割り当て、反映
+import { ExcelFormatError, readXlsx, type ExcelSheet } from './excel.js';
 import { SUPERSEDED, sheetsGet, showLoginState, getToken } from './google.js';
 import { pushLayer } from './history.js';
 import { openBook, saveItems, showBookTitle } from './library.js';
@@ -102,6 +103,7 @@ export function resetImport() {
   $('#import-delimiter-hint').textContent = '';
   $('#import-summary').textContent = '';
   $('#import-apply').hidden = true;
+  forgetExcel();
 }
 /** 英語らしい列（「単語 単語」を含む行がいちばん多い列）を、英文の列と見なす */
 function guessEnglishColumn(body: string[][], columns: number[]) {
@@ -437,7 +439,58 @@ function openImport() {
   $('#import').hidden = false;
   pushLayer('import');
 }
-/** 選んだファイルを読み込む */
+// ---- Excel のファイル ----
+
+/** 読み込んだ Excel のファイルのシート（シートを選び直したときに使う） */
+let excelSheets: ExcelSheet[] = [];
+/** Excel のファイルを忘れて、シートを選ぶ欄を隠す（ほかのファイルや貼り付けに切り替えたとき） */
+function forgetExcel() {
+  excelSheets = [];
+  $('#import-excel-choice').hidden = true;
+  $('#import-excel-sheet').innerHTML = '';
+}
+/**
+ * Excel のファイルか（ファイル名の拡張子か、中身の先頭の印で見分ける。
+ * 先頭が「PK」と2つの数なら ZIP（.xlsx）、D0 CF 11 E0 なら古い形式（.xls）やパスワード付きのファイル）
+ */
+const isExcelFile = (name: string, bytes: Uint8Array) =>
+  /\.xls[xm]?$/i.test(name) ||
+  (bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 3 && bytes[3] === 4) ||
+  (bytes[0] === 0xd0 && bytes[1] === 0xcf && bytes[2] === 0x11 && bytes[3] === 0xe0);
+/** Excel のシート（k 番目）を、取り込みの欄に入れる（タブ区切りの表にして、Googleスプレッドシートと同じ流れで読む） */
+function loadExcelSheet(k: number) {
+  const sheet = excelSheets[k];
+  if (!sheet) return;
+  $('#import-text').value = toTsv(sheet.rows);
+  ST.sheetSrc = null;
+  ST.importFromFile = true;
+  ST.headerTouched = false;
+  $('#import-delimiter').value = '\t';
+  readImportText();
+  $('#import-summary').textContent = sheet.rows.length
+    ? `シート「${sheet.name}」の${sheet.rows.length}行を読み込みました。列の割り当てを確認して、「読み込み」を押してください。`
+    : `シート「${sheet.name}」にはデータがありません。`;
+}
+/** Excel のファイルを読み、保存したときに開いていたシートを取り込みの欄に入れる。シートが2つ以上なら、選ぶ欄を出す */
+async function loadExcel(buf: ArrayBuffer, gen: number) {
+  try {
+    const { sheets, activeSheet } = await readXlsx(buf);
+    if (gen !== ST.importGen) return; // 読み終わる前に、取り込み画面が閉じられた
+    excelSheets = sheets;
+    $('#import-excel-sheet').innerHTML = sheets
+      .map((s, k) => `<option value="${k}"${k === activeSheet ? ' selected' : ''}>${escapeHtml(s.name)}</option>`)
+      .join('');
+    $('#import-excel-choice').hidden = sheets.length < 2;
+    loadExcelSheet(activeSheet);
+  } catch (err) {
+    if (gen !== ST.importGen) return;
+    $('#import-text').value = '';
+    readImportText();
+    $('#import-summary').textContent =
+      err instanceof ExcelFormatError ? err.message : 'Excelのファイルを読めませんでした。';
+  }
+}
+/** 選んだファイルを読み込む（Excel のファイルはシートの表にし、ほかは文字コードを見分けて文字にする） */
 function onFileChosen() {
   const input = $('#import-file'),
     file = input.files?.[0];
@@ -449,12 +502,17 @@ function onFileChosen() {
   }, 0);
   file.arrayBuffer().then(buf => {
     if (gen !== ST.importGen) return; // 読み終わる前に、取り込み画面が閉じられた
+    forgetExcel();
+    suggestName(file.name.replace(/\.[^.]+$/, ''));
+    if (isExcelFile(file.name, new Uint8Array(buf, 0, Math.min(4, buf.byteLength)))) {
+      loadExcel(buf, gen);
+      return;
+    }
     ST.sheetSrc = null;
     ST.importFromFile = true;
     ST.headerTouched = false;
     $('#import-delimiter').value = '';
     $('#import-text').value = decodeText(buf);
-    suggestName(file.name.replace(/\.[^.]+$/, ''));
     readImportText();
   });
 }
@@ -509,6 +567,7 @@ export function init() {
     readImportText();
   };
   $('#import-file').onchange = onFileChosen;
+  $('#import-excel-sheet').onchange = () => loadExcelSheet(+$('#import-excel-sheet').value);
   $('#import-header').onchange = () => {
     ST.headerTouched = true;
     readImportText();

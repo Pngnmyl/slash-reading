@@ -1,5 +1,7 @@
-// 取り込みのテスト：貼り付け、ファイル（文字コード）、スプレッドシート、取り込み直し、古い読み込みの扱い
+// 取り込みのテスト：貼り付け、ファイル（文字コード・Excel）、スプレッドシート、取り込み直し、古い読み込みの扱い
+import { readFileSync } from 'fs';
 import { test, expect, type App } from './helpers';
+import { buildXlsx } from './xlsx';
 
 /** 取り込み画面を新しく開いて、文を貼り付ける */
 async function paste(app: App, text: string, name = '') {
@@ -158,6 +160,122 @@ test.describe('ファイル', () => {
       .locator('#import-file')
       .setInputFiles({ name: 'sjis.csv', mimeType: 'text/csv', buffer: Buffer.from(sjis) });
     await expect(app.page.locator('#import-text')).toHaveValue('English,和訳\nGood morning everyone.,おはよう');
+  });
+});
+
+test.describe('Excelのファイル（.xlsx）', () => {
+  const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+  /** 取り込み画面を開いて、Excelのファイルを選ぶ */
+  async function chooseExcel(app: App, name: string, buffer: Buffer) {
+    await app.page.locator('#new-import').click();
+    await app.page.locator('#import-file').setInputFiles({ name, mimeType: XLSX_TYPE, buffer });
+  }
+  /** 取り込みの欄（タブ区切りにした表）の、行とセル */
+  const importedRows = async (app: App) =>
+    app.run(S => S.fn.parseTable((document.querySelector('#import-text') as HTMLTextAreaElement).value, '\t'));
+
+  test('ファイルを選ぶ欄で、Excelのファイルも選べる', async ({ app }) => {
+    await expect(app.page.locator('#import-file')).toHaveAttribute('accept', /\.xlsx/);
+  });
+
+  test('Excelで作ったファイル：開いていたシートを読み、シートを選び直せる。名前はファイル名から付ける', async ({
+    app,
+  }) => {
+    await chooseExcel(app, 'textbook.xlsx', readFileSync('tests/fixtures/two-sheets.xlsx'));
+    await expect(app.page.locator('#import-name')).toHaveValue('textbook');
+    // シートが2つあるので、選ぶ欄を出す。最初は、保存したときに開いていたシート（Chapter2）
+    await expect(app.page.locator('#import-excel-choice')).toBeVisible();
+    await expect(app.page.locator('#import-excel-sheet option')).toHaveText(['Chapter1', 'Chapter2']);
+    await expect(app.page.locator('#import-excel-sheet')).toHaveValue('1');
+    // 数は見たとおりの形（2.3）、TRUE/FALSE は文字で、空のセルは空
+    expect(await importedRows(app)).toEqual([
+      ['No', 'English', '和訳'],
+      ['2.3', 'A sentence in chapter two.', '第2章の文'],
+      ['TRUE', 'Another one here.', ''],
+    ]);
+    await expect(app.page.locator('#import-delimiter')).toHaveValue('\t');
+    // シートを選び直す。セルの中の引用符や改行も、そのまま取り込む
+    await app.page.locator('#import-excel-sheet').selectOption('0');
+    expect(await importedRows(app)).toEqual([
+      ['No', 'English', '和訳'],
+      ['1', 'The first sentence is here.', '最初の文'],
+      ['2', 'The second one, "quoted", is here.', '二つ目\n改行あり'],
+    ]);
+    await app.page.locator('#import-read').click();
+    await app.page.locator('#import-apply').click();
+    await expect(app.page.locator('#book-title')).toHaveText('textbook');
+    expect(await app.run(S => S.st.sentences.map(x => [x.id, x.text, x.columns]))).toEqual([
+      ['1', 'The first sentence is here.', ['最初の文']],
+      ['2', 'The second one, "quoted", is here.', ['二つ目\n改行あり']],
+    ]);
+  });
+
+  test('Excelの書き方：共有文字列・書式付きの文字・ふりがな（読みは入れない）・飛び飛びのセル・小数の誤差', async ({
+    app,
+  }) => {
+    const shared =
+      '<si><t>English</t></si>' +
+      // 書式付きの文字（部分ごとに分かれている）
+      '<si><r><t>He </t></r><r><rPr><b/></rPr><t>runs</t></r><r><t xml:space="preserve"> fast.</t></r></si>' +
+      // ふりがなの付いた日本語（rPh の中は読みなので入れない）
+      '<si><t>走る</t><rPh sb="0" eb="1"><t>ハシ</t></rPh></si>' +
+      '<si><t>和訳</t></si>';
+    const book = buildXlsx(
+      [
+        {
+          name: 'Sheet1',
+          rows:
+            // 1行目：A1 と C1 だけ（B1 は空）
+            '<row r="1"><c r="A1" t="s"><v>0</v></c><c r="C1" t="s"><v>3</v></c></row>' +
+            // 2行目：B2 を飛ばし、D2 に小数（Excel は 2.3 を 2.2999999999999998 と書くことがある）
+            '<row r="2"><c r="A2" t="s"><v>1</v></c><c r="C2" t="s"><v>2</v></c><c r="D2"><v>2.2999999999999998</v></c></row>' +
+            // 3行目は飛ばして4行目：行内の文字（inlineStr）と、式の結果の文字（str）
+            '<row r="4"><c r="A4" t="inlineStr"><is><t>Inline text here.</t></is></c><c r="C4" t="str"><f>A1</f><v>式の結果</v></c></row>',
+        },
+      ],
+      { sharedStrings: shared },
+    );
+    await chooseExcel(app, 'excel-way.xlsx', book);
+    // シートが1つなら、選ぶ欄は出さない
+    await expect(app.page.locator('#import-excel-choice')).toBeHidden();
+    expect(await importedRows(app)).toEqual([
+      ['English', '', '和訳', ''],
+      ['He runs fast.', '', '走る', '2.3'],
+      // 飛ばされた3行目は空の行になり、取り込みでは空の行として除かれる
+      ['Inline text here.', '', '式の結果', ''],
+    ]);
+  });
+
+  test('圧縮していない入れ方のファイルも読める', async ({ app }) => {
+    const book = buildXlsx(
+      [{ name: 'S', rows: '<row r="1"><c r="A1" t="inlineStr"><is><t>Stored entry works.</t></is></c></row>' }],
+      { compress: false },
+    );
+    await chooseExcel(app, 'stored.xlsx', book);
+    expect(await importedRows(app)).toEqual([['Stored entry works.']]);
+  });
+
+  test('古い形式（.xls）や壊れたファイルは、読めないことを知らせる', async ({ app }) => {
+    // 古い形式の .xls（パスワード付きの .xlsx も同じ形）の先頭の印
+    const oldFormat = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0, 0, 0, 0]);
+    await chooseExcel(app, 'old.xls', oldFormat);
+    await expect(app.page.locator('#import-summary')).toContainText('.xlsx');
+    await expect(app.page.locator('#import-summary')).toContainText('保存し直して');
+    await expect(app.page.locator('#import-text')).toHaveValue('');
+    await app.page
+      .locator('#import-file')
+      .setInputFiles({ name: 'broken.xlsx', mimeType: XLSX_TYPE, buffer: Buffer.from('PK\x03\x04 broken') });
+    await expect(app.page.locator('#import-summary')).toContainText('Excelのファイルを読めませんでした');
+  });
+
+  test('Excelのあとに CSV を選ぶと、シートを選ぶ欄は消える', async ({ app }) => {
+    await chooseExcel(app, 'textbook.xlsx', readFileSync('tests/fixtures/two-sheets.xlsx'));
+    await expect(app.page.locator('#import-excel-choice')).toBeVisible();
+    await app.page
+      .locator('#import-file')
+      .setInputFiles({ name: 'plain.csv', mimeType: 'text/csv', buffer: Buffer.from('English\nHello there.') });
+    await expect(app.page.locator('#import-excel-choice')).toBeHidden();
+    await expect(app.page.locator('#import-text')).toHaveValue('English\nHello there.');
   });
 });
 

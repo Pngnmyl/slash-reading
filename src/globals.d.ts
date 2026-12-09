@@ -24,7 +24,8 @@ interface Window {
       typeof import('./history.js') &
       typeof import('./icons.js') &
       typeof import('./bookmarks.js') &
-      typeof import('./ask.js');
+      typeof import('./ask.js') &
+      typeof import('./excel.js');
   };
 }
 
