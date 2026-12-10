@@ -206,14 +206,108 @@ test.describe('ログイン', () => {
     await expect(app.page.locator('#settings-sync-status')).toHaveText('同期：同期済み');
   });
 
-  test('前回同期していれば、開いたときに同期の再開を案内する（勝手にログイン窓は開かない）', async ({ app }) => {
+  test('ログインの期限内に開き直したら、ログインし直さずにそのまま同期を再開する（ほかのタブも同じ）', async ({
+    app,
+  }) => {
     await app.startSync();
+    const calls = await app.loginCalls();
+    await app.reload();
+    await expect(app.page.locator('#library .sync-status')).toHaveText('同期：同期済み');
+    await expect(app.page.locator('#library-sync-button')).toHaveText('今すぐ同期');
+    expect(await app.loginCalls()).toBe(0); // 開き直したページでは、ログイン窓を1回も開いていない
+    expect(calls).toBe(1);
+    const tab = await app.newTab();
+    await expect(tab.page.locator('#library .sync-status')).toHaveText('同期：同期済み');
+    expect(await tab.loginCalls()).toBe(0);
+  });
+
+  test('ログインの期限を過ぎてから開いたら、同期の再開を案内する（勝手にログイン窓は開かない）', async ({ app }) => {
+    await app.startSync();
+    // 保存したログインの期限を、過ぎたことにする
+    await app.page.evaluate(() => {
+      const saved = JSON.parse(localStorage.getItem('slr-token')!);
+      localStorage.setItem('slr-token', JSON.stringify({ ...saved, e: Date.now() - 1000 }));
+    });
     await app.reload();
     await expect(app.page.locator('#library-sync-button')).toHaveText('同期を再開する');
     await expect(app.page.locator('#library .sync-status')).toContainText('再ログインが必要です');
     expect(await app.loginCalls()).toBe(0);
     await app.startSync();
     await expect(app.page.locator('#library .sync-status')).toHaveText('同期：同期済み');
+  });
+
+  test('ログインが無効になったら（401）、保存したログインも消す（開き直しても使わない）', async ({ app, drive }) => {
+    await setupA(app, drive);
+    expect(await app.page.evaluate(() => localStorage.getItem('slr-token'))).not.toBeNull();
+    drive.expired = true;
+    await app.poll();
+    await expect(app.page.locator('#settings-sync-status')).toContainText('再ログインが必要です');
+    expect(await app.page.evaluate(() => localStorage.getItem('slr-token'))).toBeNull();
+    drive.expired = false;
+    await app.reload();
+    await expect(app.page.locator('#library-sync-button')).toHaveText('同期を再開する');
+  });
+
+  test('期限が近づいたら（残り10分未満）、画面を押したついでにログインを延ばす。余裕があれば何もしない', async ({
+    app,
+    drive,
+  }) => {
+    await setupA(app, drive);
+    const before = await app.loginCalls();
+    // 余裕があるうちは、押してもログイン窓を開かない
+    await app.page.locator('#book-message').click({ force: true });
+    await app.page.waitForTimeout(200);
+    expect(await app.loginCalls()).toBe(before);
+    // 残り5分にする
+    await app.run(S => {
+      S.st.tokenExpiry = Date.now() + 5 * 60 * 1000;
+    });
+    await app.page.locator('#book-message').click({ force: true });
+    await expect.poll(() => app.loginCalls()).toBe(before + 1);
+    // 新しいログイン（約1時間）を使い、保存もし直す。同期は止まらない
+    await expect.poll(() => app.run(S => S.st.tokenExpiry - Date.now())).toBeGreaterThan(50 * 60 * 1000);
+    expect(await app.page.evaluate(() => JSON.parse(localStorage.getItem('slr-token')!).t)).toBe(`token-${before + 1}`);
+    await expect(app.page.locator('#settings-sync-status')).toHaveText('同期：同期済み');
+  });
+
+  test('ほかのタブでログインし直したら、このタブも同じログインを使い、止まっていた同期を再開する', async ({ app }) => {
+    await app.startSync();
+    const tab = await app.newTab();
+    await expect(tab.page.locator('#library .sync-status')).toHaveText('同期：同期済み');
+    // このタブだけ、ログインが切れたことにする（同期は止まっている）
+    await app.run(S => {
+      S.st.tokenExpiry = Date.now() - 1000;
+    });
+    // ほかのタブでログインし直す
+    await tab.run(S => {
+      S.st.tokenExpiry = Date.now() + 5 * 60 * 1000;
+    });
+    await tab.page.locator('h1').click();
+    await expect.poll(() => tab.run(S => S.st.tokenExpiry - Date.now())).toBeGreaterThan(50 * 60 * 1000);
+    const renewed = await tab.run(S => S.st.token);
+    await expect.poll(() => app.run(S => S.st.token)).toBe(renewed);
+    expect(await app.run(S => S.st.tokenExpiry - Date.now())).toBeGreaterThan(50 * 60 * 1000);
+    expect(await app.loginCalls()).toBe(1); // このタブではログイン窓を開いていない（最初の1回だけ）
+  });
+
+  test('期限前の延長でログイン窓を閉じられても、まだ使えるので案内は出さず、しばらくは自動で開かない', async ({
+    app,
+    drive,
+  }) => {
+    await setupA(app, drive);
+    await app.run(S => {
+      S.st.tokenExpiry = Date.now() + 5 * 60 * 1000;
+    });
+    await app.setLogin('closed');
+    const before = await app.loginCalls();
+    await app.page.locator('#book-message').click({ force: true });
+    await expect.poll(() => app.loginCalls()).toBe(before + 1);
+    await app.page.waitForTimeout(200);
+    await expect(app.page.locator('#settings-sync-status')).toHaveText('同期：同期済み');
+    // 押すたびに窓が出ないよう、しばらくは開かない
+    await app.page.locator('#book-message').click({ force: true });
+    await app.page.waitForTimeout(200);
+    expect(await app.loginCalls()).toBe(before + 1);
   });
 });
 

@@ -1,5 +1,5 @@
 // Googleのログイン（アクセストークン）と、スプレッドシートのAPI
-import { ST } from './state.js';
+import { ST, TOKEN_KEY } from './state.js';
 import { onLateToken } from './sync.js';
 import { $ } from './util.js';
 import type { Timer } from './types.js';
@@ -17,18 +17,50 @@ export const NEED_LOGIN = 'NEEDLOGIN';
 
 /** トークンがあり、期限まで marginMs 以上残っているか */
 export const hasToken = (marginMs = 60000) => !!ST.token && Date.now() < ST.tokenExpiry - marginMs;
+/** 保存したログインの形（項目名は短く。t：トークン、e：期限の時刻） */
+type SavedToken = { t?: unknown; e?: unknown };
+/** 受け取ったトークンを保存する（期限内に開き直したとき・ほかのタブで使えるように） */
+function saveToken() {
+  try {
+    localStorage.setItem(TOKEN_KEY, JSON.stringify({ t: ST.token, e: ST.tokenExpiry }));
+  } catch (e) {}
+}
+/**
+ * 保存したトークンを読み込む（期限が今のものより後で、まだ使えるときだけ）。使えるトークンになったら true。
+ * アプリを開いたときと、ほかのタブがログインし直したときに呼ぶ
+ */
+export function loadSavedToken(): boolean {
+  let saved: SavedToken | null = null;
+  try {
+    saved = JSON.parse(localStorage.getItem(TOKEN_KEY) ?? 'null');
+  } catch (e) {}
+  if (!saved || typeof saved.t !== 'string' || typeof saved.e !== 'number') return false;
+  if (saved.e <= ST.tokenExpiry || saved.e <= Date.now()) return false; // 今のものより古い・期限切れ
+  ST.token = saved.t;
+  ST.tokenExpiry = saved.e;
+  return hasToken();
+}
+/** トークンを忘れる（期限前でも無効になっていたとき。保存したものも消し、開き直しても使わない） */
+export function forgetToken() {
+  ST.token = null;
+  ST.tokenExpiry = 0;
+  try {
+    localStorage.removeItem(TOKEN_KEY);
+  } catch (e) {}
+}
 /** 取り込み画面のスプレッドシートの欄に、ログインしているかを表示する */
 export const showLoginState = () => {
   $('#sheet-login-state').textContent = hasToken(0) ? 'ログイン済み' : '未ログイン';
 };
 /**
  * アクセストークンを得る（有効なものがあればそれを使い、なければログイン窓を開く）。
- * 処理中の要求があればそれを待つ。force なら、処理中の要求を打ち切って新しく窓を開く
+ * 処理中の要求があればそれを待つ。force なら、処理中の要求を打ち切って新しく窓を開く。
+ * renew なら、有効なものがあっても新しく受け取る（期限が近いときに、先に延ばしておくため）
  */
-export function getToken(force?: boolean): Promise<string> {
-  if (hasToken()) return Promise.resolve(ST.token!);
+export function getToken(force?: boolean, renew = false): Promise<string> {
+  if (!renew && hasToken()) return Promise.resolve(ST.token!);
   if (ST.tokenRequest && !force) return ST.tokenRequest;
-  const request = requestToken().finally(() => {
+  const request = requestToken(renew).finally(() => {
     if (ST.tokenRequest === request) ST.tokenRequest = null;
   });
   ST.tokenRequest = request;
@@ -58,9 +90,9 @@ function tokenClient(oauth2: OAuth2) {
  * ログイン窓を開いて、トークンを受け取る。応答がないまま待ち時間の上限を過ぎたら失敗にする。
  * 上限を過ぎたあとや、打ち切ったあとに完了したログインも、トークンは受け取って同期を始める（onLateToken）
  */
-export function requestToken(): Promise<string> {
+export function requestToken(renew = false): Promise<string> {
   return new Promise<string>((resolve, reject) => {
-    if (hasToken()) return resolve(ST.token!);
+    if (!renew && hasToken()) return resolve(ST.token!);
     const oauth2 = window.google?.accounts?.oauth2;
     if (!oauth2) {
       reject(new Error('Googleのログイン部品を読み込めていません。通信を確認してください。'));
@@ -91,6 +123,7 @@ export function requestToken(): Promise<string> {
       const late = settled; // すでに時間切れ・打ち切りで終わっていた
       ST.token = r.access_token;
       ST.tokenExpiry = Date.now() + (+r.expires_in || 3600) * 1000;
+      saveToken();
       showLoginState();
       finish(r.access_token);
       setTimeout(() => onLateToken(late), 0);
@@ -105,8 +138,7 @@ export async function sheetsGet<T>(url: string): Promise<T> {
   const token = await getToken(true),
     r = await fetch(url, { headers: { Authorization: 'Bearer ' + token } });
   if (r.status === 401) {
-    ST.token = null;
-    ST.tokenExpiry = 0;
+    forgetToken();
     showLoginState();
     throw new Error('ログインの期限が切れました。もう一度「Googleでログイン」を押してください。');
   }

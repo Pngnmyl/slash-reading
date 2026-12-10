@@ -6,7 +6,7 @@
 // ・一覧は、項目ごとに新しい変更（時刻 ts）を採用する（library.ts の mergeItems）
 // ・⊕⊖ の画像のライブラリと指定は icons.json、ブックマークは bookmarks.json に置く（SharedFile。
 //   合わせ方は icons.ts の mergeIconSettings、bookmarks.ts の mergeBookmarks）
-import { NEED_LOGIN, SUPERSEDED, getToken, hasToken } from './google.js';
+import { NEED_LOGIN, SUPERSEDED, forgetToken, getToken, hasToken, loadSavedToken } from './google.js';
 import { receiveBookmarks } from './bookmarks.js';
 import { hasIconSettings, receiveIconSettings } from './icons.js';
 import { afterItemsChanged, repairParents, mergeItems, saveItems } from './library.js';
@@ -26,6 +26,7 @@ import {
   iconSettings,
   SAMPLE_EN,
   SYNC_KEY,
+  TOKEN_KEY,
   bookKey,
   makeSentence,
   saveBook,
@@ -54,6 +55,11 @@ const POLL_MS = 20000;
 const CONNECT_WARN_MS = 10000;
 /** ログイン窓が閉じられたあと、自動ではログイン窓を開かない時間（ミリ秒） */
 const NO_AUTO_LOGIN_MS = 300000;
+/**
+ * ログインの期限がこれより近づいたら、画面を押したついでにログインし直して延ばしておく（ミリ秒。10分）。
+ * 使い続けているあいだに期限が切れて、同期が止まらないように
+ */
+const RENEW_BEFORE_MS = 600000;
 /** Driveの一覧のファイル名（.json は付けない） */
 const ITEMS_FILE = 'index';
 /** ⊕⊖ の画像のライブラリと指定のDriveファイル名（icons.json） */
@@ -502,7 +508,7 @@ export async function driveFetch(
     headers: { Authorization: 'Bearer ' + ST.token, ...(opt.headers || {}) },
   });
   if (r.status === 401) {
-    ST.tokenExpiry = 0; // 期限前でも無効になっていた（ログアウト、権限の取り消し など）
+    forgetToken(); // 期限前でも無効になっていた（ログアウト、権限の取り消し など）。保存したものも使わない
     throw new Error(NEED_LOGIN);
   }
   if (!r.ok) throw new Error('Drive ' + r.status);
@@ -736,7 +742,11 @@ function onStorage(e: StorageEvent) {
       afterItemsChanged();
     }
   } else if (ST.curBook && e.key === bookKey(ST.curBook)) mergeFromTab(value);
-  else if (e.key === SETTINGS_KEY) {
+  // ほかのタブがログインし直した：同じトークンを使う。このタブの同期が止まっていたら、すぐ同期する
+  else if (e.key === TOKEN_KEY) {
+    const wasMissing = !hasToken();
+    if (loadSavedToken() && wasMissing && ST.syncOn) syncNow();
+  } else if (e.key === SETTINGS_KEY) {
     applySettings(value);
     if (ST.curBook) renderWhenIdle();
     else fitGuides();
@@ -755,25 +765,28 @@ async function onSyncButton() {
   }
 }
 /**
- * 同期中にログインが切れていたら、画面のどこかを押したときに自動でログインし直す
- * （ブラウザは、利用者の操作のときしかログイン窓を開かせないため）。ログイン関係のボタンは、それぞれの処理に任せる
+ * 同期中にログインが切れていたら、または期限が近づいていたら（残り10分未満）、画面のどこかを押したときに
+ * 自動でログインし直す（ブラウザは、利用者の操作のときしかログイン窓を開かせないため）。
+ * ログイン関係のボタンは、それぞれの処理に任せる
  */
 function renewOnTap(e: MouseEvent) {
-  if (!ST.syncOn || ST.renewing || hasToken() || Date.now() < ST.noAutoLoginUntil) return;
+  if (!ST.syncOn || ST.renewing || hasToken(RENEW_BEFORE_MS) || Date.now() < ST.noAutoLoginUntil) return;
   const target = e.target as Element;
   if (target.closest?.('#sheet-login,.sync-button,#sheet-list,#sheet-load,#sheet-reload')) return;
+  const expired = !hasToken(); // 切れている（同期が止まっている）か、まだ使える（先に延ばすだけ）か
   ST.renewing = true;
-  getToken()
+  getToken(false, !expired)
     .then(() => {
       ST.renewing = false;
-      syncNow();
+      if (expired) syncNow();
     })
     .catch(err => {
       ST.renewing = false;
       if (err.message === SUPERSEDED) return;
       // 窓を閉じられた・失敗した：しばらくは自動で開かない（押すたびに窓が出て、操作の邪魔にならないように）
       ST.noAutoLoginUntil = Date.now() + NO_AUTO_LOGIN_MS;
-      showSyncError({ message: NEED_LOGIN });
+      // まだ使えるあいだは、同期は止まっていないので案内しない（切れたら、同期の失敗として案内が出る）
+      if (expired) showSyncError({ message: NEED_LOGIN });
     });
 }
 /** 同期の受け付けを登録する */

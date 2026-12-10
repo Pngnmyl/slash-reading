@@ -30,6 +30,11 @@ export const ITEMS_KEY = 'slr-idx';
 export const bookKey = (id: string) => 'slr-b-' + id;
 /** 同期を使っていたかどうか */
 export const SYNC_KEY = 'slr-sync';
+/**
+ * ログイン（アクセストークン）の保存場所。期限内に開き直したとき、ログインし直さずに同期を続けるため。
+ * 保存するのは最長1時間で使えなくなるトークンだけで、権限もスプレッドシートの読み取りとアプリ専用領域に限られる
+ */
+export const TOKEN_KEY = 'slr-token';
 /** 一覧のいちばん上の階層（ルート）のID */
 export const ROOT = 'root';
 /**

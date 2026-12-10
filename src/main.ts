@@ -11,10 +11,10 @@ import * as icons from './icons.js';
 import * as bookmarks from './bookmarks.js';
 import * as ask from './ask.js';
 import * as excel from './excel.js';
-import { NEED_LOGIN } from './google.js';
+import { NEED_LOGIN, loadSavedToken } from './google.js';
 import { boot } from './library.js';
 import { ST, SYNC_KEY } from './state.js';
-import { setSyncStatus, startSync, showSyncError, setSyncButtons } from './sync.js';
+import { beginSync, setSyncStatus, startSync, showSyncError, setSyncButtons } from './sync.js';
 
 // 動作確認用：自分のPCで開いたとき（localhost）だけ、内部の状態と関数をテストから見られるようにする。
 // 公開しているページ（github.io）では作らない（ログインのトークンなどを外から読めないようにするため）
@@ -31,15 +31,20 @@ for (const m of [reader, importer, sync, library, nav, icons, bookmarks, ask]) m
 setSyncStatus('この端末のみ');
 boot();
 
-// 前回同期を使っていたら、同期を再開する。ログイン窓は勝手に開けないので、画面を押してもらうよう案内する
+// 前回同期を使っていたら、同期を再開する。
+// 保存したログインが期限内なら、そのまま再開する。期限が切れていれば、ログイン窓は勝手に開けないので、画面を押してもらうよう案内する
 try {
   ST.syncWasOn = localStorage.getItem(SYNC_KEY);
 } catch (e) {}
+const hasSavedLogin = loadSavedToken();
 if (ST.syncWasOn === '1') {
-  ST.syncOn = true;
-  startSync();
-  showSyncError({ message: NEED_LOGIN });
-  setSyncButtons('同期を再開する');
+  if (hasSavedLogin) beginSync();
+  else {
+    ST.syncOn = true;
+    startSync();
+    showSyncError({ message: NEED_LOGIN });
+    setSyncButtons('同期を再開する');
+  }
 }
 
 // オフラインでも開けるようにする
