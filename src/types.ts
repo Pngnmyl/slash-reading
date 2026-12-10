@@ -277,8 +277,8 @@ export interface Press {
   isMouse: boolean;
   /** 押した単語 */
   word: HTMLElement | null;
-  /** 左右の移動（-1:下へ、1:インデント） */
-  direction: number;
+  /** 離したときに深さを何段変えるか（負：下へ＝浅く、正：インデント＝深く、0：変えない） */
+  depthChange: number;
   /** 直前のブロックに重ねている（再結合） */
   merging: boolean;
   /** 長押しのタイマー */

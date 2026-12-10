@@ -238,12 +238,15 @@ test.describe('Excelのファイル（.xlsx）', () => {
     await chooseExcel(app, 'excel-way.xlsx', book);
     // シートが1つなら、選ぶ欄は出さない
     await expect(app.page.locator('#import-excel-choice')).toBeHidden();
-    expect(await importedRows(app)).toEqual([
-      ['English', '', '和訳', ''],
-      ['He runs fast.', '', '走る', '2.3'],
-      // 飛ばされた3行目は空の行になり、取り込みでは空の行として除かれる
-      ['Inline text here.', '', '式の結果', ''],
-    ]);
+    // Excel の読み込みは時間がかかる（解凍を待つ）ので、取り込みの欄に入るまで待つ
+    await expect
+      .poll(() => importedRows(app))
+      .toEqual([
+        ['English', '', '和訳', ''],
+        ['He runs fast.', '', '走る', '2.3'],
+        // 飛ばされた3行目は空の行になり、取り込みでは空の行として除かれる
+        ['Inline text here.', '', '式の結果', ''],
+      ]);
   });
 
   test('圧縮していない入れ方のファイルも読める', async ({ app }) => {
@@ -252,7 +255,7 @@ test.describe('Excelのファイル（.xlsx）', () => {
       { compress: false },
     );
     await chooseExcel(app, 'stored.xlsx', book);
-    expect(await importedRows(app)).toEqual([['Stored entry works.']]);
+    await expect.poll(() => importedRows(app)).toEqual([['Stored entry works.']]);
   });
 
   test('古い形式（.xls）や壊れたファイルは、読めないことを知らせる', async ({ app }) => {

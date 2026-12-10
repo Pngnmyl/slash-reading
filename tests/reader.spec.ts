@@ -62,22 +62,70 @@ test.describe('分割・ドラッグ・再結合', () => {
   test('ドラッグ：左へ動かすと浅く、右へ動かすと深くなる（直前より2段以上は深くならない）', async ({ app }) => {
     await app.split(0, 3);
     await app.split(0, 5);
-    await app.drag(0, 2, -60);
+    // 1段分（30px以上60px未満）動かす
+    await app.drag(0, 2, -40);
     expect(await app.blocks(0)).toEqual([
       [0, 3, 0],
       [3, 5, 1],
       [5, 9, 1],
     ]);
-    await app.drag(0, 2, 60);
+    await app.drag(0, 2, 40);
     expect((await app.blocks(0)).map(b => b[2])).toEqual([0, 1, 2]);
-    await app.drag(0, 2, 60);
+    await app.drag(0, 2, 40);
     expect((await app.blocks(0)).map(b => b[2])).toEqual([0, 1, 2]);
     // 子のブロックも一緒に浅くなる
-    await app.drag(0, 1, -60);
+    await app.drag(0, 1, -40);
     expect((await app.blocks(0)).map(b => b[2])).toEqual([0, 0, 1]);
     // 少し動かしただけでは変わらない
     await app.drag(0, 2, 10);
     expect((await app.blocks(0)).map(b => b[2])).toEqual([0, 0, 1]);
+  });
+
+  test('ドラッグ：大きく動かすと、動かした分だけ何段でも続けて変わる（30pxごとに1段）', async ({ app }) => {
+    await app.split(0, 3);
+    await app.split(0, 5);
+    await app.split(0, 7);
+    expect((await app.blocks(0)).map(b => b[2])).toEqual([0, 1, 2, 3]);
+    // 3段分左へ：いちばん浅い段まで一度に
+    await app.drag(0, 3, -100);
+    expect((await app.blocks(0)).map(b => b[2])).toEqual([0, 1, 2, 0]);
+    // 3段分右へ：直前（2段）の1段下まで一度に
+    await app.drag(0, 3, 100);
+    expect((await app.blocks(0)).map(b => b[2])).toEqual([0, 1, 2, 3]);
+    // 行き過ぎても、動ける段まで動く（浅い側は0段、深い側は直前の1段下まで）
+    await app.drag(0, 3, -300);
+    expect((await app.blocks(0)).map(b => b[2])).toEqual([0, 1, 2, 0]);
+    await app.drag(0, 3, 300);
+    expect((await app.blocks(0)).map(b => b[2])).toEqual([0, 1, 2, 3]);
+    // 子のブロックも、同じ段数だけ一緒に動く
+    await app.drag(0, 2, -70);
+    expect((await app.blocks(0)).map(b => b[2])).toEqual([0, 1, 0, 1]);
+    // 1回の操作なので、1回の「戻す」で元に戻る
+    await app.page.locator('#undo').click();
+    expect((await app.blocks(0)).map(b => b[2])).toEqual([0, 1, 2, 3]);
+  });
+
+  test('ドラッグ中は、離したら何段動くかを表示する', async ({ app }) => {
+    await app.split(0, 3);
+    await app.split(0, 5);
+    await app.split(0, 7);
+    const box = (await app.block(0, 3).boundingBox())!,
+      x = box.x + 10,
+      y = box.y + box.height / 2,
+      mouse = app.page.mouse;
+    await mouse.move(x, y);
+    await mouse.down();
+    await mouse.move(x - 40, y, { steps: 4 });
+    await expect(app.block(0, 3)).toHaveAttribute('data-hint', '下へ');
+    await mouse.move(x - 70, y, { steps: 4 });
+    await expect(app.block(0, 3)).toHaveAttribute('data-hint', '下へ（2段）');
+    await mouse.move(x - 200, y, { steps: 4 });
+    await expect(app.block(0, 3)).toHaveAttribute('data-hint', '下へ（3段）');
+    // 戻すと表示も戻る
+    await mouse.move(x - 5, y, { steps: 4 });
+    await expect(app.block(0, 3)).not.toHaveAttribute('data-hint');
+    await mouse.up();
+    expect((await app.blocks(0)).map(b => b[2])).toEqual([0, 1, 2, 3]);
   });
 
   test('直前のブロックに重ねると、再結合する', async ({ app }) => {

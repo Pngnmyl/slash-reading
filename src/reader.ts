@@ -26,7 +26,7 @@ const LONG_PRESS_MS = 350;
 const MOUSE_DRAG_START_PX = 5;
 /** 長押しの判定中に、これ以上指が動いたらスクロールと見なして取りやめる（px） */
 const TOUCH_SCROLL_PX = 14;
-/** ドラッグで深さを1段変える横の移動量（px） */
+/** ドラッグで深さを1段変える横の移動量（px）。これの何倍動かしたかで、何段変えるかが決まる */
 const DEPTH_STEP_PX = 30;
 /** 効果音の長さ（秒）：分割の音と、展開・折りたたみの音 */
 const CUT_SOUND_SECONDS = 0.14,
@@ -553,7 +553,7 @@ function onPointerDown(e: PointerEvent) {
     dragging: false,
     isMouse: e.pointerType === 'mouse',
     word: (e.target as Element).closest<HTMLElement>('.word'),
-    direction: 0,
+    depthChange: 0,
     merging: false,
   });
   // タッチでは長押しでドラッグを始める（先頭のブロックは動かせない）
@@ -562,6 +562,14 @@ function onPointerDown(e: PointerEvent) {
     startDrag(press);
     navigator.vibrate?.(12);
   }, LONG_PRESS_MS);
+}
+/**
+ * 横に動かした量 dx から、深さを何段変えるか（DEPTH_STEP_PX ごとに1段。大きく動かせば何段でも続けて変わる）。
+ * 動ける範囲は、浅い側は0段まで、深い側は直前のブロックの1段下まで（木の形を保つため）。行き過ぎた分は、動ける端で止める
+ */
+export function depthChangeFor(dx: number, depth: number, previousDepth: number): number {
+  const steps = Math.trunc(dx / DEPTH_STEP_PX); // 30px 未満は0段（少し揺れただけでは変えない）
+  return Math.max(-depth, Math.min(previousDepth + 1 - depth, steps));
 }
 /** 押したまま動かしたとき：ドラッグを始めるか、スクロールと見なして取りやめる。ドラッグ中は、動かした先に応じて深さ・再結合を決める */
 function onPointerMove(e: PointerEvent) {
@@ -586,13 +594,12 @@ function onPointerMove(e: PointerEvent) {
   // 直前のブロックの上に重ねていれば再結合。そうでなければ、横に動かした量で深さを変える
   const r = prevEl.getBoundingClientRect();
   press.merging = e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
-  let direction = dx <= -DEPTH_STEP_PX ? -1 : dx >= DEPTH_STEP_PX ? 1 : 0;
-  const depth = cur.d + direction;
-  if (depth < 0 || depth > prev.d + 1) direction = 0; // 浅すぎ・深すぎ（直前より2段以上深い）は動かさない
-  press.direction = press.merging ? 0 : direction;
+  press.depthChange = press.merging ? 0 : depthChangeFor(dx, cur.d, prev.d);
   // 指に付いてくるように動かし、離したら何が起きるかを表示する（data-hint の文字はCSSで出す）
   press.el.style.transform = `translate(${dx}px,${dy}px)`;
-  const hint = press.merging ? '再結合' : press.direction < 0 ? '下へ' : press.direction > 0 ? 'インデント' : '';
+  const steps = Math.abs(press.depthChange),
+    count = steps > 1 ? `（${steps}段）` : '', // 2段以上動くときは、段数も出す
+    hint = press.merging ? '再結合' : press.depthChange < 0 ? '下へ' + count : steps ? 'インデント' + count : '';
   if (hint) press.el.dataset.hint = hint;
   else delete press.el.dataset.hint;
 }
@@ -613,12 +620,12 @@ function onPointerUp() {
       // 2つのブロックを1つにする（深さは前のブロックに合わせる）
       b.splice(k - 1, 2, { s: b[k - 1].s, e: b[k].e, d: b[k - 1].d });
     });
-  else if (press.direction)
-    // 動かしたブロックと、その子（後ろに続く、より深いブロック）をまとめて動かす
+  else if (press.depthChange)
+    // 動かしたブロックと、その子（後ろに続く、より深いブロック）を、同じ段数だけまとめて動かす（1回の「戻す」で戻る）
     editBlocks(s, () => {
       const b = ST.sentences[s].blocks,
         base = b[k].d;
-      for (let j = k; j < b.length && (j === k || b[j].d > base); j++) b[j].d += press.direction;
+      for (let j = k; j < b.length && (j === k || b[j].d > base); j++) b[j].d += press.depthChange;
     });
   else renderSentences([s]); // 何も変わらないときも、浮かせたブロックを元の位置に戻す
 }
