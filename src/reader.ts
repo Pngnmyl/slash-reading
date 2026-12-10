@@ -33,9 +33,10 @@ const CUT_SOUND_SECONDS = 0.14,
   PAGE_SOUND_SECONDS = 0.26;
 /**
  * 効果音の音量。ページをめくる音は、分割の音と同じ大きさに聞こえるように、実際に鳴らした音の大きさを測って合わせた値
- * （いちばん大きい50ミリ秒の大きさをそろえる。tests/reader.spec.ts で差が小さいことを確かめている）
+ * （いちばん大きい50ミリ秒の大きさをそろえる。tests/reader.spec.ts で差が小さいことを確かめている）。
+ * 分割の音は、いつも同じ雑音を使うようにしたとき、それまでの平均より約0.75dB小さかったので、0.5 から少し上げた
  */
-const CUT_SOUND_VOLUME = 0.5,
+const CUT_SOUND_VOLUME = 0.54,
   PAGE_SOUND_VOLUME = 0.42;
 /** 案内の文を消すまでの時間（ミリ秒） */
 const NOTE_MS = 4000;
@@ -420,14 +421,17 @@ export function playSound(kind: SoundKind = 'cut') {
   }
 }
 /**
- * 雑音を、帯域フィルター（周波数 from → to へ動かす）と音量の山を通して鳴らす。どの効果音もこの組み立て。
- * samples は雑音の波形（長さで音の長さが決まる）。高い周波数ほど「シャッ」、低いほど「ザッ」に聞こえる
+ * 雑音を、帯域フィルター（周波数 from → to へ動かす）を通して鳴らす。どの効果音もこの組み立て。
+ * samples は雑音の波形（長さで音の長さが決まる）。高い周波数ほど「シャッ」、低いほど「ザッ」に聞こえる。
+ * 音の大きさの変化（ふくらみ・消え方）は、すべて波形 samples の中に作っておく。
+ * 音量（gain）の時間変化で作ると、ブラウザが音を鳴らし始めるまでのわずかな遅れ（0〜十数ミリ秒。毎回ちがう）の分だけ
+ * 音量の変化が先に進んでしまい、押すたびに大きさがばらつくため（鳴り始めに素早く小さくなる分割の音で、最大8dBほど）
  */
 function playNoise(
   ac: AudioContext,
   samples: Float32Array,
   band: { from: number; to: number; q: number },
-  sound: { volume: number; fade: 'decay' | 'end'; highpass?: number },
+  sound: { volume: number; highpass?: number },
 ) {
   const now = ac.currentTime,
     seconds = samples.length / ac.sampleRate,
@@ -441,14 +445,11 @@ function playNoise(
   filter.Q.value = band.q;
   filter.frequency.setValueAtTime(band.from, now);
   filter.frequency.exponentialRampToValueAtTime(band.to, now + seconds);
-  // decay：鳴らし始めから小さくしていく（切る音のような、すぐ消える音）。
-  // end：最後まで同じ大きさで、終わりだけ素早く絞る（ふくらみや消え方は、波形 samples のほうで作る音）
+  // 音量は最後まで同じにし、終わりだけ素早く絞る（波形の終わりで「プツッ」と鳴らないように。
+  // 波形はもう十分に小さくなっているので、ここが遅れても大きさは変わらない）
   gain.gain.setValueAtTime(sound.volume, now);
-  if (sound.fade === 'decay') gain.gain.exponentialRampToValueAtTime(0.001, now + seconds);
-  else {
-    gain.gain.setValueAtTime(sound.volume, now + seconds * 0.9);
-    gain.gain.linearRampToValueAtTime(0, now + seconds);
-  }
+  gain.gain.setValueAtTime(sound.volume, now + seconds * 0.9);
+  gain.gain.linearRampToValueAtTime(0, now + seconds);
   let chain: AudioNode = source.connect(filter);
   // 低い音（机に響くような音）を除くと、紙らしい軽い音になる
   if (sound.highpass) {
@@ -460,13 +461,42 @@ function playNoise(
   chain.connect(gain).connect(ac.destination);
   source.start();
 }
-/** 紙を切るような短い音：だんだん小さくなる雑音を、高い音から低い音へ素早く下げる（「シュッ」） */
+/** 分割の音の雑音の種（いつも同じ雑音にして、押すたびに大きさが変わらないようにする） */
+const CUT_SOUND_SEED = 20261211;
+/** 分割の音の波形（サンプリング周波数ごとに1回だけ作り、使い回す） */
+const cutSamples = new Map<number, Float32Array>();
+/**
+ * 種から作る、決まった雑音（-1〜1）。でたらめに作ると、雑音ごとに帯域フィルターを通ったあとの大きさが
+ * 少しずつちがう（30回で1.3dBほど）ので、同じ種からいつも同じ雑音を作る（mulberry32 という小さな乱数の作り方）
+ */
+function seededNoise(length: number, seed: number): Float32Array {
+  const noise = new Float32Array(length);
+  let state = seed >>> 0;
+  for (let i = 0; i < length; i++) {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    noise[i] = ((t ^ (t >>> 14)) >>> 0) / 2147483648 - 1;
+  }
+  return noise;
+}
+/**
+ * 紙を切るような短い音：だんだん小さくなる雑音を、高い音から低い音へ素早く下げる（「シュッ」）。
+ * 消え方（鳴り始めから素早く小さくなる）は波形の中に作る：直線で0へ下げる形と、
+ * 鳴らし終わりまでに 1/1000（-60dB）まで下がる指数の形を掛け合わせる（以前、音量の時間変化で作っていた形と同じ）
+ */
 export function cutSound(ac: AudioContext) {
   try {
-    const length = Math.floor(ac.sampleRate * CUT_SOUND_SECONDS),
-      samples = new Float32Array(length);
-    for (let i = 0; i < length; i++) samples[i] = (Math.random() * 2 - 1) * (1 - i / length);
-    playNoise(ac, samples, { from: 7000, to: 1800, q: 1.2 }, { volume: CUT_SOUND_VOLUME, fade: 'decay' });
+    let samples = cutSamples.get(ac.sampleRate);
+    if (!samples) {
+      const length = Math.floor(ac.sampleRate * CUT_SOUND_SECONDS),
+        LAST_LEVEL = 0.001;
+      samples = seededNoise(length, CUT_SOUND_SEED);
+      for (let i = 0; i < length; i++) samples[i] *= (1 - i / length) * Math.pow(LAST_LEVEL, i / length);
+      cutSamples.set(ac.sampleRate, samples);
+    }
+    playNoise(ac, samples, { from: 7000, to: 1800, q: 1.2 }, { volume: CUT_SOUND_VOLUME });
   } catch (e) {}
 }
 /**
@@ -488,7 +518,7 @@ export function pageTurnSound(ac: AudioContext, opening: boolean) {
       samples[i] = (Math.random() * 2 - 1) * grain * (0.7 * swell + settle);
     }
     const band = opening ? { from: 1500, to: 5000, q: 0.7 } : { from: 5000, to: 1600, q: 0.7 };
-    playNoise(ac, samples, band, { volume: PAGE_SOUND_VOLUME, fade: 'end', highpass: 500 });
+    playNoise(ac, samples, band, { volume: PAGE_SOUND_VOLUME, highpass: 500 });
   } catch (e) {}
 }
 /** 切った位置に縦線を一瞬出し、新しいブロックを動きで見せる */

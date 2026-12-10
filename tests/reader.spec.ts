@@ -424,6 +424,41 @@ test('展開・折りたたみの音は、分割の音と同じくらいの大�
   }
 });
 
+test('分割の音は毎回同じ大きさ：鳴り始めが遅れても、雑音が毎回でも、大きさが変わらない', async ({ app }) => {
+  // 音声処理が音を拾うまでの遅れ（0〜20ミリ秒。スマホでは十数ミリ秒になることがある）を、録音の中でわざと作る
+  const result = await app.page.evaluate(async () => {
+    const fn = window.SLR!.fn,
+      rate = 48000;
+    /** 分割の音を録音して、いちばん大きい50ミリ秒の大きさ（dB）を返す。delayMs：鳴り始めの遅れ */
+    async function loudness(delayMs: number) {
+      const ac = new OfflineAudioContext(1, rate * 0.4, rate),
+        original = AudioBufferSourceNode.prototype.start;
+      AudioBufferSourceNode.prototype.start = function (this: AudioBufferSourceNode) {
+        return original.call(this, delayMs / 1000);
+      } as typeof original;
+      try {
+        fn.cutSound(ac as unknown as AudioContext);
+      } finally {
+        AudioBufferSourceNode.prototype.start = original;
+      }
+      const d = (await ac.startRendering()).getChannelData(0),
+        W = Math.floor(rate * 0.05);
+      let best = 0;
+      for (let s = 0; s + W <= d.length; s += 240) {
+        let e = 0;
+        for (let i = s; i < s + W; i++) e += d[i] * d[i];
+        best = Math.max(best, Math.sqrt(e / W));
+      }
+      return 20 * Math.log10(best);
+    }
+    const levels: number[] = [];
+    for (const delay of [0, 5, 10, 20]) for (let k = 0; k < 5; k++) levels.push(await loudness(delay));
+    return { min: Math.min(...levels), max: Math.max(...levels) };
+  });
+  // いちばん小さいときと大きいときの差が 0.5dB 未満（聞き分けられない差）
+  expect(result.max - result.min).toBeLessThan(0.5);
+});
+
 test('英文・訳・見出し・名前に入ったタグは、文字のまま表示され、実行されない', async ({ app }) => {
   const evil = '<img src=x onerror="window.__xss=1">';
   await app.page.evaluate(evil => {
