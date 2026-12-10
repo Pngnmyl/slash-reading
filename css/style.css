@@ -576,7 +576,8 @@ html {
 /* ---- カードのページめくり（英文 → 和訳などの表示用の列 → メモ。折りたたんだままでもめくれる） ---- */
 .page-button {
   position: absolute;
-  top: 14px;
+  /* 上のインデックス・ブックマークの段の下にそろえる（1行目の英文・カードの見出しの行と同じ高さ。インデックスに重ねない） */
+  top: var(--sentence-top);
   width: 28px;
   height: 28px;
   padding: 0;

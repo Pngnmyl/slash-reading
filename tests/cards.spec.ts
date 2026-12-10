@@ -195,3 +195,37 @@ test.describe('カードの同期', () => {
     }
   });
 });
+
+test('▶◀ はインデックスに重ならない（インデックスの段の下、1行目の英文・カードの見出しと同じ高さ）', async ({
+  app,
+}) => {
+  // 画面の幅いっぱいまで続く、長いインデックスの本
+  const longIndex = 'Chapter 12 - Section 3 - Paragraph 4 - Line 15 - Extra long label';
+  await app.page.setViewportSize({ width: 390, height: 700 });
+  await app.importNew('長いインデックス', 'ID\tEnglish\t和訳\n1\tThe sentence with a long index.\t訳', {
+    header: true,
+  });
+  await app.run((S, longIndex) => {
+    S.st.sentences[0].id = longIndex;
+    S.fn.render();
+  }, longIndex);
+  const box = async (selector: string) => (await app.sentence(0).locator(selector).first().boundingBox())!;
+  const overlaps = (a: { x: number; y: number; width: number; height: number }, b: typeof a) =>
+    a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+  const index = await box('.sentence-index');
+  // インデックスは ▶ の上まで広がっている（重なりうる配置であることを確かめる）
+  const nextButton = await box('.page-button[data-step="1"]');
+  expect(index.x + index.width).toBeGreaterThan(nextButton.x);
+  expect(overlaps(index, nextButton)).toBe(false);
+  expect(nextButton.y).toBeGreaterThanOrEqual(index.y + index.height);
+  // めくった先：◀ も重ならず、▶◀ はカードの見出しの行と同じ高さ
+  await next(app, 0).click();
+  const [previousButton, after, title] = await Promise.all([
+    box('.page-button[data-step="-1"]'),
+    box('.page-button[data-step="1"]'),
+    box('.column-heading'),
+  ]);
+  expect(overlaps(await box('.sentence-index'), previousButton)).toBe(false);
+  expect(overlaps(await box('.sentence-index'), after)).toBe(false);
+  expect(Math.abs(previousButton.y + previousButton.height / 2 - (title.y + title.height / 2))).toBeLessThan(2);
+});
