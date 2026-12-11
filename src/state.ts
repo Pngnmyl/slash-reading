@@ -397,13 +397,14 @@ export const iconSettings: IconSettings = {
   slots: {
     open: { id: null, rotation: 0, flipped: false, ts: 0 },
     closed: { id: null, rotation: 0, flipped: false, ts: 0 },
+    cut: { id: null, rotation: 0, flipped: false, ts: 0 },
   },
 };
 /**
  * ⊕⊖ の代わりに、いま表示している画像（iconSettings から、回転・反転を済ませて作ったPNG の data URL。なければ null）。
- * open：展開したとき（⊖ の代わり）、closed：折りたたみのとき（⊕ の代わり）
+ * open：展開したとき（⊖ の代わり）、closed：折りたたみのとき（⊕ の代わり）、cut：スラッシュしたとき
  */
-export const customIcons: Record<'open' | 'closed', string | null> = { open: null, closed: null };
+export const customIcons: Record<'open' | 'closed' | 'cut', string | null> = { open: null, closed: null, cut: null };
 
 /** 画面の設定（この端末だけ）と、検索モード */
 /**

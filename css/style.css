@@ -256,7 +256,7 @@ h1 {
     display: block;
   }
 }
-/* ---- ⊕⊖ の代わりの画像（JSが --icon-open・--icon-closed に画像のURLを入れ、ボタンに印を付ける） ---- */
+/* ---- ⊕⊖ の代わりの画像（JSが --icon-open・--icon-closed・--icon-cut に画像のURLを入れ、ボタンに印を付ける） ---- */
 .toggle.icon-open,
 .toggle.icon-closed {
   border-color: transparent; /* 透過背景の画像が、丸い枠に囲まれないように */
@@ -268,6 +268,12 @@ h1 {
 }
 .toggle.icon-closed {
   background-image: var(--icon-closed);
+}
+/* スラッシュしたとき（JSが少しのあいだ icon-cut を付ける）：⊕⊖ の画像・記号の代わりに、スラッシュしたときの画像を出す */
+.toggle.icon-cut {
+  border-color: transparent;
+  background: var(--icon-cut) center / contain no-repeat;
+  color: transparent;
 }
 .toggle {
   flex: none;
@@ -1064,6 +1070,15 @@ a.word {
   background-image: var(--icon-closed);
   color: transparent;
 }
+.icon-slot[data-slot="cut"].has-image .icon-preview-image {
+  background-image: var(--icon-cut);
+  color: transparent;
+}
+/* スラッシュしたときの欄は、画像がなければ「なし」と小さく出す（⊕⊖ のような元の記号がないため） */
+.icon-slot[data-slot="cut"] .icon-preview-image {
+  font-size: 16px;
+  color: var(--muted);
+}
 /* 実際の大きさの見本（ボタンと同じ見た目。押せない） */
 .icon-sample {
   display: inline-flex;
@@ -1079,6 +1094,11 @@ a.word {
 .icon-slot[data-slot="closed"].has-image .icon-sample {
   border-color: transparent;
   background: var(--icon-closed) center / contain no-repeat;
+  color: transparent;
+}
+.icon-slot[data-slot="cut"].has-image .icon-sample {
+  border-color: transparent;
+  background: var(--icon-cut) center / contain no-repeat;
   color: transparent;
 }
 /* 「ライブラリから選ぶ」と「新しい画像を使う」を横に並べる */

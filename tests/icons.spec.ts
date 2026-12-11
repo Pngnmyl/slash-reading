@@ -1,9 +1,9 @@
-// ⊕⊖ の画像のテスト：アップロード（縮小・透過）、展開・折りたたみの2つ、回転・反転、もう片方のコピー、元に戻す、保存、
-// ライブラリ（追加・選択・削除・上限・前の版からの移行）、端末どうしの同期
+// ⊕⊖ の画像のテスト：アップロード（縮小・透過）、展開・折りたたみ・スラッシュしたときの3つ、回転・反転、もう片方のコピー、
+// 元に戻す、保存、ライブラリ（追加・選択・削除・上限・前の版からの移行）、端末どうしの同期
 import { test, expect, type App, type FakeDrive } from './helpers';
 
 const SAMPLE = 'サンプル（英文3文）';
-type Slot = 'open' | 'closed';
+type Slot = 'open' | 'closed' | 'cut';
 
 /**
  * テスト用のPNGを作る：背景は透過で、左上の4分の1だけ赤く塗る（回転・反転で赤がどこへ動くかで確かめる）。
@@ -136,7 +136,7 @@ test('もう片方の画像をコピーでき、元の記号にも戻せる', as
   await app.page.locator('#open-icon-editor').click();
   await action(app, 'open', 'reset').click();
   await action(app, 'closed', 'reset').click();
-  await expect.poll(() => app.run(S => S.fn.customIcons)).toEqual({ open: null, closed: null });
+  await expect.poll(() => app.run(S => S.fn.customIcons)).toEqual({ open: null, closed: null, cut: null });
   await app.page.locator('#icon-editor-close').click();
   await expect(app.sentence(0).locator('.toggle')).toHaveText('⊖');
   await expect(app.sentence(1).locator('.toggle')).toHaveText('⊕');
@@ -229,7 +229,7 @@ test('ライブラリ：画像をまとめて追加し、⊕⊖ それぞれに�
   await addToLibrary(app, [await pngFile(app, 40), await pngFile(app, 80)]);
   await expect(libraryItems(app)).toHaveCount(2);
   // 追加しただけでは、⊕⊖ は記号のまま
-  expect(await app.run(S => S.fn.customIcons)).toEqual({ open: null, closed: null });
+  expect(await app.run(S => S.fn.customIcons)).toEqual({ open: null, closed: null, cut: null });
 
   await pick(app, 'closed', 1);
   await expect.poll(async () => (await inspect(app, 'closed'))?.size).toBe('80x40');
@@ -421,5 +421,61 @@ test.describe('画像の同期', () => {
     const n = drive.writes();
     for (let i = 0; i < 3; i++) await round();
     expect(drive.writes() - n).toBe(0);
+  });
+});
+
+// ---- スラッシュしたときの画像 ----
+
+test.describe('スラッシュしたときの画像', () => {
+  /** スラッシュの効果の時間（reader.ts の CUT_ICON_MS）より十分に長い待ち時間 */
+  const AFTER_CUT_MS = 900;
+  /** ボタンの背景の画像（CSSの値） */
+  const toggleImage = (app: App, i: number) =>
+    app
+      .sentence(i)
+      .locator('.toggle')
+      .evaluate(e => getComputedStyle(e).backgroundImage);
+
+  test('指定すると、スラッシュした文の ⊕⊖ が少しのあいだその画像になり、元に戻る', async ({ app }) => {
+    await openEditor(app);
+    await expect(slotBox(app, 'cut').locator('h3')).toHaveText('スラッシュしたとき');
+    await upload(app, 'cut', { name: 'cut.png', mimeType: 'image/png', buffer: await makePng(app, 40, 40) });
+    await expect(slotBox(app, 'cut')).toHaveClass(/has-image/);
+    await app.page.locator('#icon-editor-close').click();
+    await app.expand(0);
+    await expect(app.sentence(0).locator('.toggle')).not.toHaveClass(/icon-cut/);
+    const before = await toggleImage(app, 0);
+    await app.split(0, 3);
+    // スラッシュした文のボタンだけ、スラッシュしたときの画像になる
+    await expect(app.sentence(0).locator('.toggle')).toHaveClass(/icon-cut/);
+    expect(await toggleImage(app, 0)).toMatch(/^url\("blob:/);
+    expect(await toggleImage(app, 0)).not.toBe(before);
+    await expect(app.sentence(1).locator('.toggle')).not.toHaveClass(/icon-cut/);
+    // しばらくすると元に戻る
+    await app.page.waitForTimeout(AFTER_CUT_MS);
+    await expect(app.sentence(0).locator('.toggle')).not.toHaveClass(/icon-cut/);
+    expect(await toggleImage(app, 0)).toBe(before);
+  });
+
+  test('指定しなければ、スラッシュしても ⊕⊖ は変わらない', async ({ app }) => {
+    await app.openBook(SAMPLE);
+    await app.expand(0);
+    const before = await toggleImage(app, 0);
+    await app.split(0, 3);
+    await expect(app.sentence(0).locator('.toggle')).not.toHaveClass(/icon-cut/);
+    expect(await toggleImage(app, 0)).toBe(before);
+  });
+
+  test('展開したときの画像をコピーできる。外すと切り替わらなくなる', async ({ app }) => {
+    await openEditor(app);
+    await upload(app, 'open', { name: 'open.png', mimeType: 'image/png', buffer: await makePng(app, 64, 32) });
+    await action(app, 'cut', 'copy').click();
+    await expect.poll(() => app.run(S => S.fn.customIcons.cut === S.fn.customIcons.open)).toBe(true);
+    await action(app, 'cut', 'reset').click();
+    await expect.poll(() => app.run(S => S.fn.customIcons.cut)).toBe(null);
+    await app.page.locator('#icon-editor-close').click();
+    await app.expand(0);
+    await app.split(0, 3);
+    await expect(app.sentence(0).locator('.toggle')).not.toHaveClass(/icon-cut/);
   });
 });

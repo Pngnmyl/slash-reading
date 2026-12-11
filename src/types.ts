@@ -216,8 +216,11 @@ export interface IconChoice {
 /** ⊕⊖ の画像の設定の全体（この端末の保存と、Driveに送る内容は同じ形） */
 export interface IconSettings {
   images: IconImage[];
-  /** open：展開したとき（⊖ の代わり）、closed：折りたたみのとき（⊕ の代わり） */
-  slots: Record<'open' | 'closed', IconChoice>;
+  /**
+   * open：展開したとき（⊖ の代わり）、closed：折りたたみのとき（⊕ の代わり）、
+   * cut：スラッシュしたとき（その文の ⊕⊖ を少しのあいだ切り替える。指定がなければ切り替えない。前の版の保存にはない）
+   */
+  slots: Record<'open' | 'closed' | 'cut', IconChoice>;
 }
 
 /**

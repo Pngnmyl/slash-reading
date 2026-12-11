@@ -280,6 +280,8 @@ test.describe('⊕⊖ の画像の設定（icons.ts）', () => {
       slots: {
         open: { id: 'ok', rotation: 3, flipped: false, ts: 5 },
         closed: { id: null, rotation: 0, flipped: false, ts: 0 },
+        // スラッシュしたときの画像：前の版の保存（項目がない）なら、指定なし
+        cut: { id: null, rotation: 0, flipped: false, ts: 0 },
       },
     });
   });

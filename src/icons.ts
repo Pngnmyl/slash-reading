@@ -35,9 +35,13 @@ const PNG_PREFIX = 'data:image/png;base64,';
 /** ライブラリがいっぱいのときの案内 */
 const LIBRARY_FULL = `ライブラリがいっぱいです（最大${ICON_LIBRARY_MAX}枚）。使わない画像を削除してください。`;
 
-export type IconSlot = 'open' | 'closed';
-const SLOTS: IconSlot[] = ['open', 'closed'];
-const OTHER: Record<IconSlot, IconSlot> = { open: 'closed', closed: 'open' };
+export type IconSlot = 'open' | 'closed' | 'cut';
+const SLOTS: IconSlot[] = ['open', 'closed', 'cut'];
+/**
+ * 「〜の画像をコピー」で写す元の欄。⊕ と ⊖ は互いに。スラッシュしたときは ⊖（スラッシュするのは展開した文なので、
+ * ⊖ の画像を回したり反転したりして使うと、切り替わったことが分かりやすい）
+ */
+const OTHER: Record<IconSlot, IconSlot> = { open: 'closed', closed: 'open', cut: 'open' };
 /** 画像に行う操作：90度回転（左・右）、反転（左右・上下） */
 export type IconTransform = 'rotate-left' | 'rotate-right' | 'flip-horizontal' | 'flip-vertical';
 /** 画像の向き：左右反転（flipped）してから、右回りに rotation×90度 */
@@ -182,7 +186,11 @@ export function normalizeIconSettings(raw: unknown): IconSettings {
   images.sort(byAddedTime);
   return {
     images: images.slice(-MAX_IMAGE_ENTRIES),
-    slots: { open: normalizeChoice(r.slots?.open), closed: normalizeChoice(r.slots?.closed) },
+    slots: {
+      open: normalizeChoice(r.slots?.open),
+      closed: normalizeChoice(r.slots?.closed),
+      cut: normalizeChoice(r.slots?.cut), // 前の版の保存・同期にはない（そのときは指定なし）
+    },
   };
 }
 /** 2つの設定が同じ内容か（並び順や項目の順のちがいは無視する） */
@@ -305,9 +313,9 @@ export async function showIcons() {
   const generation = ++showGeneration;
   let next: Record<IconSlot, string | null>;
   try {
-    next = { open: await renderSlot('open'), closed: await renderSlot('closed') };
+    next = { open: await renderSlot('open'), closed: await renderSlot('closed'), cut: await renderSlot('cut') };
   } catch (err) {
-    next = { open: null, closed: null }; // 読めない画像なら、元の記号を出す
+    next = { open: null, closed: null, cut: null }; // 読めない画像なら、元の記号を出す（スラッシュしたときは切り替えない）
   }
   if (generation !== showGeneration) return;
   // 使わなくなった向きの画像は忘れる（何度も回すと、たまっていくため）
@@ -344,9 +352,11 @@ function releaseThumbnails() {
       thumbnailUrls.delete(id);
     }
 }
-/** ⊕⊖ のうち、その画像を使っているほうの記号（例：'⊕⊖'） */
+/** その画像を使っている欄の印（例：'⊕⊖'。スラッシュしたときは「／」） */
 const usedBy = (id: string) =>
-  (iconSettings.slots.closed.id === id ? '⊕' : '') + (iconSettings.slots.open.id === id ? '⊖' : '');
+  (iconSettings.slots.closed.id === id ? '⊕' : '') +
+  (iconSettings.slots.open.id === id ? '⊖' : '') +
+  (iconSettings.slots.cut.id === id ? '／' : '');
 /** ライブラリの一覧と、⊕⊖ ごとの「ライブラリから選ぶ」の一覧を描く（内容が変わったときだけ） */
 function drawLibrary() {
   const images = libraryImages(),
@@ -354,6 +364,7 @@ function drawLibrary() {
       images.map(image => image.id),
       iconSettings.slots.open.id,
       iconSettings.slots.closed.id,
+      iconSettings.slots.cut.id,
     ]);
   if (signature === drawnLibrary) return;
   drawnLibrary = signature;

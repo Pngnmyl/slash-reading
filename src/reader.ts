@@ -40,6 +40,8 @@ const CUT_SOUND_VOLUME = 0.54,
   PAGE_SOUND_VOLUME = 0.42;
 /** 案内の文を消すまでの時間（ミリ秒） */
 const NOTE_MS = 4000;
+/** スラッシュしたときの画像を、⊕⊖ の代わりに出しておく時間（ミリ秒。切った位置の縦線の効果と同じ長さ） */
+const CUT_ICON_MS = 500;
 /** コピーボタンを「済み」の見た目（✓）にしておく時間（ミリ秒） */
 const COPIED_MARK_MS = 1500;
 /** ブックマークのボタンの絵（しおり）。付いているときは塗りつぶす（CSSで aria-pressed を見て塗る） */
@@ -544,6 +546,19 @@ export function splitAt(s: number, k: number, i: number, el: Element) {
   editBlocks(s, () => ST.sentences[s].blocks.splice(k, 1, { s: b.s, e: i, d: b.d }, { s: i, e: b.e, d: b.d + 1 }));
   if (settings.effect) showCutEffect(rect, s, k + 1);
   if (settings.sound) playSound('cut');
+  showCutIcon(s);
+}
+/**
+ * スラッシュしたときの画像が指定してあれば、その文の ⊕⊖ を少しのあいだその画像に切り替える（指定がなければ何もしない）。
+ * 画像の指定は利用者が選んだものなので、「分割の効果」の設定とは別に動かす
+ */
+function showCutIcon(s: number) {
+  if (!customIcons.cut) return;
+  const toggle = listEl.children[s]?.querySelector('.toggle');
+  if (!toggle) return;
+  toggle.classList.add('icon-cut');
+  // 時間内に描き直されたら、新しいボタンには印がないので、そのまま元の画像に戻る（古いボタンから外すだけで害はない）
+  setTimeout(() => toggle.classList.remove('icon-cut'), CUT_ICON_MS);
 }
 
 // ---- ドラッグ（左右で深さを変える、直前のブロックに重ねて再結合する） ----
