@@ -317,7 +317,7 @@
   - 入る量は1つのサイトで5MB前後のブラウザが多く、本が増えると保存に失敗しうる。⊕⊖ の画像も同じ場所を使う。
   - 大きな本では、操作のたびの書き直しで画面がわずかに止まる。
   - navigator.storage.persist() を呼んでいないので、端末の空きが少ないとブラウザに消されうる（IndexedDB でも同じ）。
-- 要件定義書との差：要件定義書 4 は「保存先は、端末内（IndexedDB）とクラウドの両方」のまま。localStorage のままにするか、IndexedDB に移すかは未決。
+- 要件定義書との差：要件定義書 4 は「保存先は、端末内（IndexedDB）とクラウドの両方」だった。同じ日に、当面 localStorage のままにすると決め、要件定義書 4 を直した（次の項目）。
 - 出典：src/state.ts（saveBook・markSaveFailed）、src/sync.ts（onStorage）、src/main.ts（起動の流れ）
 
 ## 2026-12-25 ドライブとの同期の仕組み（今の作りの記録）
@@ -348,3 +348,21 @@
   - 一覧の削除の印は消さないので、一覧は少しずつ大きくなる。
   - 上の一覧の弱いところのうち、項目ごとの上書き・生き返り・並び替えの3つが起きやすいのは、2台を同時に開いたまま一覧を整理したとき。
 - 出典：src/sync.ts（schedulePush・pushBook・flushPush・onRemoteBook・adoptRemoteBook・mergeRemoteSentences・onRemoteItems・SharedFile・DriveDoc・syncNow・onStorage）、src/library.ts（mergeItems・repairParents・deleteItem・removeBookData・moveInOrder）、src/reader.ts（afterRender）、src/main.ts
+
+## 2026-12-25 端末内の保存は、当面 localStorage のままにする
+
+- 選んだこと：端末内の保存は localStorage のままにし、IndexedDB には移さない。要件定義書 4 の保存先を localStorage に改める。
+- 理由：
+  - Chrome（Chromium）で実測すると、localStorage には1つのサイトで 5,242,880 文字（英数字も日本語も1文字を1と数える）まで入る。
+  - 2026-12-25 に PC の Chrome で使用量を測ると、約17.8万文字（上限の約3.4%）だった。内訳は、⊕⊖ の画像 約8.3万文字、本2冊 約7.2万文字と約1.8万文字、そのほか約2,300文字。大きいほうの本と同じくらいの本なら、あと約70冊入る。
+  - 端末内に保存するのは、その端末で開いた本だけなので、本が貯まりにくい。
+  - IndexedDB に移すと、保存データの形と、同じ端末のタブどうしの合わせ込み（storage イベント）の両方を作り直すことになり、今の量に見合わない。
+- 捨てたこと：IndexedDB に移すこと（要件定義書の元の案）。
+- 引き受けている危険：前の項目（「端末内の保存には localStorage を使う」）の3つ。特に ⊕⊖ の画像は1枚につき最大20万文字、20枚まで入るので、本より先に場所を使いうる。
+- 見直すとき：保存に失敗したという知らせが出たとき、または使用量が上限の半分（約260万文字）を超えたとき。使用量は、PC の Chrome の開発者ツールの Console で、次の1行で調べられる。
+
+  ```js
+  console.table(Object.keys(localStorage).map(k=>({k,n:k.length+localStorage.getItem(k).length})).sort((a,b)=>b.n-a.n))
+  ```
+
+- 出典：2026-12-25 の利用者の判断と実測。src/state.ts（saveBook）、src/icons.ts（MAX_IMAGE_CHARS・ICON_LIBRARY_MAX）
