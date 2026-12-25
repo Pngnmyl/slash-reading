@@ -327,7 +327,7 @@
   - 送るとき：操作から0.8秒（PUSH_DELAY_MS）待ち、本1冊をまるごと上書きする。ドライブを一度読み終えるまで・前と同じ内容・空の本・200万文字（MAX_PAYLOAD_CHARS）を超える本は送らない。同じファイルへの書き込みは1件ずつ順番に行う（DriveDoc.set）。アプリが裏に回るときは待たずに送る（flushPush）。
   - 受け取るとき：一覧・開いている本・ブックマーク・画像を見張り、同期を始めたとき、約20秒ごと（POLL_MS）、アプリに戻ったとき、「今すぐ同期」のときに読む。先に版番号だけを読み、変わったときだけ中身を読む（DriveDoc.watch・read）。開いていない本は、開いたときに読む。
   - 本の合わせ方（onRemoteBook）：取り込んだ時刻（lu）の新しいほうの本を丸ごと採用する。取り込みが同じなら、文ごとに、分割（u）・展開（v）・カード（xw）・メモ（mw）をそれぞれ時刻の新しいほうにする（mergeRemoteSentences）。こちらのほうが新しい項目があれば送り直す。
-  - 一覧の合わせ方（mergeItems）：項目ごとに更新時刻（ts）の新しいほう。削除は消さずに印を付けて残し、ドライブの本のファイルは起動して最初の1回に片付ける。ブックマークと画像は項目ごとに新しいほうで、削除を優先する（SharedFile）。
+  - 一覧の合わせ方（mergeItems）：項目ごとに更新時刻（ts）の新しいほうをまるごと採用する。ただし最後に読んだ時刻（rd）は大きいほう、片付けの印（gone）はどちらかにあれば付ける（rd は本を開くたびに変わるので、ts を変えずに合わせる）。合わせたあと、親が見つからない・削除済み・輪になっている項目をいちばん上へ戻す（repairParents）。削除は消さずに印を付けて残し、ドライブの本のファイルは起動して最初の1回に片付ける。ブックマークと画像は項目ごとに新しいほうで、削除を優先する（SharedFile）。
   - 守りの規則：空や壊れたドライブの本は採用せず、手元の内容で直す。手元も空なら送らずに待つ。サンプルの本で本物を上書きしない。「今すぐ同期」は読んでから送る（syncNow）。
 - localStorage との関係：
   - 画面の中の内容（ST）から、localStorage とドライブへ別々に書き出す。2つは直接つながっていない。項目名は違うが中身は同じ形（保存データは SavedBook、同期データは Payload）。
@@ -342,4 +342,9 @@
   - 「新しいほう」は各端末の時計で決まるので、時計が大きくずれた端末があると、古い変更が勝つことがある。
   - 200万文字を超える本は同期しない。
   - 保存データ・同期データに形の版番号がない（開発のきまりで求めている）。
-- 出典：src/sync.ts（schedulePush・pushBook・flushPush・onRemoteBook・adoptRemoteBook・mergeRemoteSentences・onRemoteItems・SharedFile・DriveDoc・syncNow・onStorage）、src/library.ts（mergeItems）、src/reader.ts（afterRender）、src/main.ts
+  - 一覧は値ごとではなく項目ごとに合わせる（ts の新しい項目がまるごと勝つ）。同じ項目の別々の値を2台で変えると（片方で名前、片方で移動など）、片方の変更が消える。
+  - 一覧で、削除を知らない端末がその項目を変えると、項目が生き返る。削除した端末は本の中身（端末の控えとドライブのファイル）を消しているので、中身は「まだ届いていません」になる。変えた端末に本の控えが残っていれば、その端末で本を開いたときに送り直されて戻る。
+  - 手動の並び替え（moveInOrder）は、番号を振り直したきょうだいの項目の ts も新しくするので、同じころにほかの端末でそのきょうだいを変えると、その変更が負けることがある。
+  - 一覧の削除の印は消さないので、一覧は少しずつ大きくなる。
+  - 上の一覧の弱いところのうち、項目ごとの上書き・生き返り・並び替えの3つが起きやすいのは、2台を同時に開いたまま一覧を整理したとき。
+- 出典：src/sync.ts（schedulePush・pushBook・flushPush・onRemoteBook・adoptRemoteBook・mergeRemoteSentences・onRemoteItems・SharedFile・DriveDoc・syncNow・onStorage）、src/library.ts（mergeItems・repairParents・deleteItem・removeBookData・moveInOrder）、src/reader.ts（afterRender）、src/main.ts
